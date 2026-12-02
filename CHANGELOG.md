@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The manifest's words for locks are under `locks`, the name locks reads first,
+  in place of `cauce`, its name before the rename (locks still reads that one).
+
 ## [0.6.0]
 
 ### Added — check against the design system
