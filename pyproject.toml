@@ -22,8 +22,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Rixmerz/layout-inspector-mcp"
-Issues = "https://github.com/Rixmerz/layout-inspector-mcp/issues"
+Homepage = "https://github.com/Rixmerz/layout-inspector"
+Issues = "https://github.com/Rixmerz/layout-inspector/issues"
 
 [project.scripts]
 layout-inspector-mcp = "layout_inspector.server:main"

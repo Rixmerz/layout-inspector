@@ -1,4 +1,4 @@
-# layout-inspector-mcp
+# layout-inspector
 
 Spatial inspection of rendered web pages for AI agents. Drives a headless browser (Playwright), extracts the **computed** layout — bounding rects, clipping, stacking — and reports layout problems as measured geometry.
 
@@ -40,8 +40,8 @@ The cache path uses the **plugin** name (`layout-inspector`), not the repo name.
 ## Manual install
 
 ```bash
-git clone https://github.com/Rixmerz/layout-inspector-mcp.git
-cd layout-inspector-mcp
+git clone https://github.com/Rixmerz/layout-inspector.git
+cd layout-inspector
 uv sync
 uv run playwright install chromium
 claude mcp add layout-inspector -- uv run --project "$PWD" layout-inspector-mcp
