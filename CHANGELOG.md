@@ -5,6 +5,15 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — render conditions
+
+- `color_scheme` (`light`/`dark`), `zoom` and `long_text`/`long_text_factor` on
+  the same six tools. `zoom` emulates browser zoom by shrinking the CSS
+  viewport by the factor and raising the device pixel ratio by it, so media
+  queries and viewport units respond as they do in a zoomed browser.
+  `long_text` repeats visible text and input placeholders to expose overflow
+  and truncation. Defaults leave existing behaviour unchanged.
+
 ### Added — interaction steps
 
 - `steps` on `detect_issues`, `inspect_layout`, `element_context`,

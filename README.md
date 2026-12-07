@@ -82,6 +82,14 @@ Each step is an object with exactly one action: `click`, `hover` and `wait_for` 
 
 Steps are validated before the browser starts. A malformed step, or one that fails or times out (5s each), aborts the call with an error naming it, e.g. ``steps[1] (click '#does-not-exist') failed: timed out after 5000ms``. Steps run in a single page, so a state reached by one step is the state the next one sees; `compare_viewports` replays them at every viewport.
 
+### Render conditions
+
+The same tools take three optional conditions, so a page is checked in more than its default rendering. All default to off, which leaves measurements unchanged.
+
+- `color_scheme` (`"light"` or `"dark"`): emulates `prefers-color-scheme`, to catch a layout that only breaks in dark mode.
+- `zoom` (a factor from 0.25 to 5, e.g. `2.0`): simulates browser zoom. It is emulated the way Chromium does it: the window stays `viewport_width` x `viewport_height`, the CSS viewport shrinks to that divided by the factor and `devicePixelRatio` grows by it. So at `zoom: 2.0` a 1280x720 window is measured as a 640x360 CSS px viewport, and media queries, `vw`/`vh` and `innerWidth` all see 640. CSS `zoom` or a page scale factor would leave media queries untouched, which is not what browser zoom does; the reported `viewport` and a `page.notes` entry state the effective size. This is the WCAG 1.4.4 / 1.4.10 case (200% zoom, 320px reflow).
+- `long_text` (with `long_text_factor`, 2 to 10, default 3): repeats every visible text node and every input placeholder that many times, separated by spaces, after any `steps` have run. Text the CSS lets wrap just wraps; a box with `nowrap`, `text-overflow` or a fixed size shows the truncation or overflow a real long translation or username would cause. Capped at 4000 characters per node.
+
 ### Example
 
 `detect_issues` at `375x667` against a page with a 1500px box and a fixed header:

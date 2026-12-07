@@ -22,6 +22,7 @@ from playwright.async_api import (
     Error as PlaywrightError,
 )
 
+from . import scripts
 from .steps import Step, run_steps
 
 log = logging.getLogger("layout_inspector")
@@ -33,6 +34,12 @@ MOBILE_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 )
+
+
+COLOR_SCHEMES = ("light", "dark")
+MIN_ZOOM, MAX_ZOOM = 0.25, 5.0  # Chromium's own browser-zoom range, 25% to 500%
+DEFAULT_LONG_TEXT_FACTOR = 3
+MAX_LONG_TEXT_FACTOR = 10
 
 
 class BrowserUnavailable(RuntimeError):
@@ -62,6 +69,11 @@ def chromium_executable() -> str | None:
         if value:
             return value
     return None
+
+
+def effective_viewport(width: int, height: int, zoom: float) -> tuple[int, int]:
+    """The CSS-pixel viewport a window of width x height has at this browser zoom."""
+    return max(1, round(width / zoom)), max(1, round(height / zoom))
 
 
 def _launch_args() -> list[str]:
@@ -173,12 +185,24 @@ class BrowserPool:
 
     # ── contexts and pages ───────────────────────────────────────
     async def _new_context(
-        self, width: int, height: int, touch: bool, mobile: bool
+        self,
+        width: int,
+        height: int,
+        touch: bool,
+        mobile: bool,
+        color_scheme: str | None = None,
+        zoom: float = 1.0,
     ) -> BrowserContext:
         browser = await self.get_browser()
+        # Browser zoom is emulated the way Chromium does it: the window keeps
+        # its size, so the CSS viewport shrinks by the zoom factor and the
+        # device pixel ratio grows by it. Media queries, vw/vh units and
+        # window.innerWidth all see the smaller viewport, which CSS `zoom` or a
+        # page scale factor would not reproduce.
+        css_width, css_height = effective_viewport(width, height, zoom)
         options: dict = {
-            "viewport": {"width": width, "height": height},
-            "device_scale_factor": 2 if mobile else 1,
+            "viewport": {"width": css_width, "height": css_height},
+            "device_scale_factor": (2 if mobile else 1) * zoom,
             # is_mobile switches Chromium to a phone's *layout* viewport, which
             # on a page with no <meta name="viewport"> is ~980px wide however
             # narrow the window is. That is faithful phone behaviour but it
@@ -192,6 +216,8 @@ class BrowserPool:
         }
         if mobile:
             options["user_agent"] = MOBILE_UA
+        if color_scheme:
+            options["color_scheme"] = color_scheme
         headers = os.environ.get("LAYOUT_INSPECTOR_HTTP_HEADERS")
         if headers:
             try:
@@ -222,19 +248,30 @@ class BrowserPool:
         full_page: bool = False,
         scroll_y: int = 0,
         steps: list[Step] | None = None,
+        color_scheme: str | None = None,
+        zoom: float = 1.0,
+        long_text_factor: int | None = None,
     ) -> AsyncIterator[tuple[Page, PageDiagnostics]]:
         """Open `url`, settle it, and hand back the page plus what went wrong."""
         # Narrow viewports get touch input semantics by default; full phone
         # emulation, which also rewrites the layout viewport, must be asked for.
-        touch = viewport_width <= 480 if mobile is None else bool(mobile)
+        css_width, css_height = effective_viewport(viewport_width, viewport_height, zoom)
+        touch = css_width <= 480 if mobile is None else bool(mobile)
         mobile = bool(mobile)
         diagnostics = PageDiagnostics(url=url)
+        if zoom != 1.0:
+            diagnostics.notes.append(
+                f"zoom {zoom:g}: a {viewport_width}x{viewport_height} window measured as a "
+                f"{css_width}x{css_height} CSS px viewport."
+            )
 
         async with self._semaphore:
             self._in_flight += 1
             if self._idle_task and not self._idle_task.done():
                 self._idle_task.cancel()
-            context = await self._new_context(viewport_width, viewport_height, touch, mobile)
+            context = await self._new_context(
+                viewport_width, viewport_height, touch, mobile, color_scheme, zoom
+            )
             page = await context.new_page()
             page.on(
                 "console",
@@ -294,6 +331,14 @@ class BrowserPool:
 
                 if steps:
                     await run_steps(page, steps)
+
+                # After the steps, so text revealed by a click is lengthened too.
+                if long_text_factor:
+                    changed = await page.evaluate(scripts.load(scripts.LONG_TEXT), long_text_factor)
+                    if not changed:
+                        diagnostics.notes.append(
+                            "long_text found no visible text or placeholder to lengthen."
+                        )
 
                 if full_page:
                     await _scroll_through(page)

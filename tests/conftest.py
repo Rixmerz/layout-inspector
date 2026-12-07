@@ -36,6 +36,11 @@ def steps_page() -> str:
     return page_url("steps.html")
 
 
+@pytest.fixture(scope="session")
+def conditions_page() -> str:
+    return page_url("conditions.html")
+
+
 @pytest.fixture
 async def browser_pool():
     """A launched pool, or a skip when no usable Chromium is installed."""

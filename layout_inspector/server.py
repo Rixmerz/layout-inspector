@@ -22,9 +22,15 @@ from playwright.async_api import Error as PlaywrightError
 
 from . import __version__, scripts
 from .browser import (
+    COLOR_SCHEMES,
+    DEFAULT_LONG_TEXT_FACTOR,
     DEFAULT_NAV_TIMEOUT_MS,
+    MAX_LONG_TEXT_FACTOR,
+    MAX_ZOOM,
+    MIN_ZOOM,
     BrowserUnavailable,
     chromium_executable,
+    effective_viewport,
     pool,
 )
 from .issues import detect_layout_issues, diff_viewport_issues
@@ -152,12 +158,33 @@ def _validate_wait_until(value: str) -> str:
     return value
 
 
-def _render_options(steps: list[dict[str, Any]] | str | None) -> dict[str, Any]:
-    """Validate the interaction steps into keyword arguments for `_measure`."""
+def _render_options(
+    steps: list[dict[str, Any]] | str | None,
+    color_scheme: str | None,
+    zoom: float,
+    long_text: bool,
+    long_text_factor: int,
+) -> dict[str, Any]:
+    """Validate steps and render conditions into keyword arguments for `_measure`."""
     try:
-        return {"steps": parse_steps(steps)}
+        parsed = parse_steps(steps)
     except StepError as exc:
         raise _fail(str(exc)) from exc
+    if color_scheme is not None and color_scheme not in COLOR_SCHEMES:
+        raise _fail(f"color_scheme={color_scheme!r} is not supported. Use 'light' or 'dark'.")
+    if not MIN_ZOOM <= zoom <= MAX_ZOOM:
+        raise _fail(
+            f"zoom={zoom!r} is out of range. Use a factor from {MIN_ZOOM:g} to {MAX_ZOOM:g}, "
+            "e.g. 2.0 for 200% browser zoom."
+        )
+    if long_text and not 2 <= long_text_factor <= MAX_LONG_TEXT_FACTOR:
+        raise _fail(f"long_text_factor must be from 2 to {MAX_LONG_TEXT_FACTOR}.")
+    return {
+        "steps": parsed,
+        "color_scheme": color_scheme,
+        "zoom": zoom,
+        "long_text_factor": long_text_factor if long_text else None,
+    }
 
 
 def _validate_url(url: str) -> str:
@@ -275,6 +302,10 @@ async def inspect_layout(
     full_page: bool = False,
     scroll_y: int = 0,
     steps: list[dict[str, Any]] | str | None = None,
+    color_scheme: str | None = None,
+    zoom: float = 1.0,
+    long_text: bool = False,
+    long_text_factor: int = DEFAULT_LONG_TEXT_FACTOR,
 ) -> str:
     """Extracts the computed layout tree of a web page.
 
@@ -298,10 +329,14 @@ async def inspect_layout(
         full_page: Scroll the page once to trigger lazy loading, then measure at the top.
         scroll_y: Measure after scrolling to this vertical offset, for sticky behaviour.
         steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
+        color_scheme: Emulate prefers-color-scheme: 'light' or 'dark'. Unset keeps the browser default.
+        zoom: Browser zoom factor, e.g. 2.0 for 200%. The window stays viewport_width x viewport_height, so the CSS viewport shrinks by the factor and media queries see it.
+        long_text: Stress test: repeat visible text and input placeholders long_text_factor times, so overflow and truncation show up.
+        long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
     async with _measure(
         url,
-        **_render_options(steps),
+        **_render_options(steps, color_scheme, zoom, long_text, long_text_factor),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -356,6 +391,10 @@ async def detect_issues(
     full_page: bool = False,
     scroll_y: int = 0,
     steps: list[dict[str, Any]] | str | None = None,
+    color_scheme: str | None = None,
+    zoom: float = 1.0,
+    long_text: bool = False,
+    long_text_factor: int = DEFAULT_LONG_TEXT_FACTOR,
 ) -> str:
     """Scans a page for layout defects and returns them worst-first.
 
@@ -382,10 +421,14 @@ async def detect_issues(
         full_page: Scroll the page once to trigger lazy loading, then measure at the top.
         scroll_y: Measure after scrolling to this vertical offset.
         steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
+        color_scheme: Emulate prefers-color-scheme: 'light' or 'dark'. Unset keeps the browser default.
+        zoom: Browser zoom factor, e.g. 2.0 for 200%. The window stays viewport_width x viewport_height, so the CSS viewport shrinks by the factor and media queries see it.
+        long_text: Stress test: repeat visible text and input placeholders long_text_factor times, so overflow and truncation show up.
+        long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
     async with _measure(
         url,
-        **_render_options(steps),
+        **_render_options(steps, color_scheme, zoom, long_text, long_text_factor),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -447,6 +490,10 @@ async def element_context(
     mobile: bool | None = None,
     scroll_y: int = 0,
     steps: list[dict[str, Any]] | str | None = None,
+    color_scheme: str | None = None,
+    zoom: float = 1.0,
+    long_text: bool = False,
+    long_text_factor: int = DEFAULT_LONG_TEXT_FACTOR,
 ) -> str:
     """Root-causes one element: why it sits where it sits.
 
@@ -467,12 +514,16 @@ async def element_context(
         mobile: Full phone emulation (device pixel ratio, mobile UA, and the phone layout viewport). Off by default; widths <= 480 already get touch input semantics.
         scroll_y: Measure after scrolling to this vertical offset.
         steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
+        color_scheme: Emulate prefers-color-scheme: 'light' or 'dark'. Unset keeps the browser default.
+        zoom: Browser zoom factor, e.g. 2.0 for 200%. The window stays viewport_width x viewport_height, so the CSS viewport shrinks by the factor and media queries see it.
+        long_text: Stress test: repeat visible text and input placeholders long_text_factor times, so overflow and truncation show up.
+        long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
     if not selector or not selector.strip():
         raise _fail("selector is required.")
     async with _measure(
         url,
-        **_render_options(steps),
+        **_render_options(steps, color_scheme, zoom, long_text, long_text_factor),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -504,6 +555,10 @@ async def compare_viewports(
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     include_details: bool = False,
     steps: list[dict[str, Any]] | str | None = None,
+    color_scheme: str | None = None,
+    zoom: float = 1.0,
+    long_text: bool = False,
+    long_text_factor: int = DEFAULT_LONG_TEXT_FACTOR,
 ) -> str:
     """Compares layout across viewport sizes and names the responsive regressions.
 
@@ -522,6 +577,10 @@ async def compare_viewports(
         timeout_ms: Navigation timeout in milliseconds.
         include_details: Include the full per-viewport issue lists, not just the diff.
         steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
+        color_scheme: Emulate prefers-color-scheme: 'light' or 'dark'. Unset keeps the browser default.
+        zoom: Browser zoom factor, e.g. 2.0 for 200%. The window stays viewport_width x viewport_height, so the CSS viewport shrinks by the factor and media queries see it.
+        long_text: Stress test: repeat visible text and input placeholders long_text_factor times, so overflow and truncation show up.
+        long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
     pairs = _parse_viewports(viewports)
     script = scripts.load(scripts.EXTRACT_LAYOUT)
@@ -529,7 +588,7 @@ async def compare_viewports(
     async def measure(width: int, height: int) -> dict:
         async with _measure(
             url,
-            **_render_options(steps),
+            **_render_options(steps, color_scheme, zoom, long_text, long_text_factor),
             viewport_width=width,
             viewport_height=height,
             wait_for=wait_for,
@@ -600,6 +659,10 @@ async def accessibility_spatial(
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     mobile: bool | None = None,
     steps: list[dict[str, Any]] | str | None = None,
+    color_scheme: str | None = None,
+    zoom: float = 1.0,
+    long_text: bool = False,
+    long_text_factor: int = DEFAULT_LONG_TEXT_FACTOR,
 ) -> str:
     """Checks spatial accessibility: target sizes and covered controls.
 
@@ -619,10 +682,14 @@ async def accessibility_spatial(
         timeout_ms: Navigation timeout in milliseconds.
         mobile: Full phone emulation (device pixel ratio, mobile UA, and the phone layout viewport). Off by default; widths <= 480 already get touch input semantics.
         steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
+        color_scheme: Emulate prefers-color-scheme: 'light' or 'dark'. Unset keeps the browser default.
+        zoom: Browser zoom factor, e.g. 2.0 for 200%. The window stays viewport_width x viewport_height, so the CSS viewport shrinks by the factor and media queries see it.
+        long_text: Stress test: repeat visible text and input placeholders long_text_factor times, so overflow and truncation show up.
+        long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
     async with _measure(
         url,
-        **_render_options(steps),
+        **_render_options(steps, color_scheme, zoom, long_text, long_text_factor),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -634,7 +701,8 @@ async def accessibility_spatial(
         data = _check_script_result(raw, what="accessibility_spatial")
 
     data["page"] = diagnostics.to_dict()
-    data["viewport"] = {"w": viewport_width, "h": viewport_height}
+    css_w, css_h = effective_viewport(viewport_width, viewport_height, zoom)
+    data["viewport"] = {"w": css_w, "h": css_h}
     return _dump(data)
 
 
@@ -697,6 +765,10 @@ async def check_design_system(
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     mobile: bool | None = None,
     steps: list[dict[str, Any]] | str | None = None,
+    color_scheme: str | None = None,
+    zoom: float = 1.0,
+    long_text: bool = False,
+    long_text_factor: int = DEFAULT_LONG_TEXT_FACTOR,
 ) -> str:
     """Checks the rendered page against the design system it is built on.
 
@@ -722,10 +794,14 @@ async def check_design_system(
         timeout_ms: Navigation timeout in milliseconds.
         mobile: Full phone emulation. Off by default.
         steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
+        color_scheme: Emulate prefers-color-scheme: 'light' or 'dark'. Unset keeps the browser default.
+        zoom: Browser zoom factor, e.g. 2.0 for 200%. The window stays viewport_width x viewport_height, so the CSS viewport shrinks by the factor and media queries see it.
+        long_text: Stress test: repeat visible text and input placeholders long_text_factor times, so overflow and truncation show up.
+        long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
     async with _measure(
         url,
-        **_render_options(steps),
+        **_render_options(steps, color_scheme, zoom, long_text, long_text_factor),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -743,9 +819,10 @@ async def check_design_system(
         )
         data = _check_script_result(raw, what="check_design_system")
 
+    css_w, css_h = effective_viewport(viewport_width, viewport_height, zoom)
     payload = {
         "url": url,
-        "viewport": {"w": viewport_width, "h": viewport_height},
+        "viewport": {"w": css_w, "h": css_h},
         "tokens": data["tokens"],
         "elements_checked": data["elements_checked"],
         "element_cap_reached": data["element_cap_reached"],
