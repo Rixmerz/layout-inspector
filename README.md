@@ -136,17 +136,20 @@ The package also installs `layout-inspector`, for hooks and CI that need a comma
 ```bash
 layout-inspector check URL [--viewport WxH ...] [--steps FILE_OR_JSON]
                            [--color-scheme light|dark] [--zoom FACTOR]
-                           [--long-text [--long-text-factor N]] [--json]
+                           [--long-text [--long-text-factor N]]
+                           [--min-severity info|warning|error] [--json]
                            [--save-baseline FILE] [--baseline FILE]
 ```
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | No issues. With `--baseline`: no issue that is new compared to the baseline. |
-| `1` | Issues found (every severity counts, `info` included). |
+| `0` | No issue at or above `--min-severity`. With `--baseline`: none that is new compared to the baseline. |
+| `1` | Issues found at or above `--min-severity` (default `warning`). |
 | `2` | The check could not run: bad arguments, an invalid steps or baseline file, a step that failed, Chromium unavailable, the page did not load or answered an HTTP error. Nothing was measured. |
 
 `--viewport` repeats (or takes a comma list) and defaults to `1280x720`; `--steps` takes a JSON file or inline JSON in the format described under [Interaction steps](#interaction-steps); `--color-scheme`, `--zoom` and `--long-text` are the [render conditions](#render-conditions).
+
+`--min-severity` (`info`, `warning` or `error`, default `warning`) is the lowest severity that is listed and counts toward the exit code. `info` findings, such as overlaps the detector labels "likely intentional", no longer fail a hook by default; pass `--min-severity info` to see them. When issues were hidden, the last line of the text output says so, also on a clean result: `3 info issues not shown (--min-severity info)`. With `--baseline` the threshold decides which new issues count.
 
 The default output is meant to be relayed by a hook: one line when clean, otherwise a header with the counts, one line per issue worst-first (capped at 10, then `... and N more`), and the component or source file when the page exposes one.
 
@@ -157,11 +160,11 @@ layout-inspector: 3 layout issues (1 error, 1 warning, 1 info) at 1280x720
 [info] 1280x720 text_truncated div.extra:nth-of-type(2): Text is cut off: content is 191px wider than the box (ellipsis or nowrap overflow).
 ```
 
-`--json` prints the whole result instead (`status`, `exit_code`, `viewports`, every issue with its `viewport`); errors are printed as JSON on stdout in that mode, as plain text on stderr otherwise.
+`--json` prints the whole result instead (`status`, `exit_code`, `min_severity`, `viewports`, every issue with its `viewport`). It keeps issues below the threshold in `issues`, while `status`, `exit_code`, `issues_count` and the per-viewport summaries count only issues at or above it; errors are printed as JSON on stdout in that mode, as plain text on stderr otherwise.
 
 ### Baselines
 
-`--save-baseline FILE` writes the issues found; a later run with `--baseline FILE` reports only the ones that are not in it, so a hook can gate on what a change introduced without first fixing the whole page. Saving does not change the exit code.
+`--save-baseline FILE` writes the issues found; a later run with `--baseline FILE` reports only the ones that are not in it, so a hook can gate on what a change introduced without first fixing the whole page. Saving does not change the exit code, and it always saves every issue whatever `--min-severity` is, so lowering the threshold later does not make known issues look new.
 
 An issue is identified by its viewport, type and the selectors involved, never by its size: `clipped_right` on `div.card` stays the same issue when it overflows by 43px instead of 40px. Overlaps are the same issue whichever element is named first, and `horizontal_scroll` is identified by the page, since its widest culprit can change while the problem stays. If the baseline knew one occurrence and the page now has two, the second is new. Selectors are built from ids, classes and `:nth-of-type()`, so renaming a class or reordering siblings makes its issues look new. A baseline saved under other viewports, steps or conditions is noted in the output, since differences may come from that.
 

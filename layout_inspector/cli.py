@@ -1,7 +1,7 @@
 """`layout-inspector check`: the same issue detection as the MCP tool, with exit codes.
 
-Exit codes: 0 no issues (with --baseline: no new issues), 1 issues found,
-2 the check could not run.
+Exit codes: 0 no issues at or above --min-severity (with --baseline: no new
+ones), 1 such issues found, 2 the check could not run.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sys
+from collections import Counter
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -27,6 +28,7 @@ DEFAULT_VIEWPORT = "1280x720"
 # A hook relays this text; more than this is noise it will not read.
 MAX_TEXT_ISSUES = 10
 MAX_DESCRIPTION_CHARS = 160
+DEFAULT_MIN_SEVERITY = "warning"
 
 
 class CheckError(RuntimeError):
@@ -42,8 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser(
         "check",
         help="detect layout issues in a page (same detection as the detect_issues tool)",
-        description="Exit codes: 0 no issues (with --baseline: no new issues), "
-        "1 issues found, 2 the check could not run.",
+        description="Exit codes: 0 no issues at or above --min-severity (with --baseline: "
+        "no new ones), 1 such issues found, 2 the check could not run.",
     )
     check.add_argument("url", help="http(s):// address or file:// path")
     check.add_argument(
@@ -65,6 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_LONG_TEXT_FACTOR,
         help=f"repetitions for --long-text, 2-{MAX_LONG_TEXT_FACTOR} (default %(default)s)",
+    )
+    check.add_argument(
+        "--min-severity",
+        choices=tuple(SEVERITY_ORDER),
+        default=DEFAULT_MIN_SEVERITY,
+        help="lowest severity that is listed and affects the exit code (default %(default)s); "
+        "--save-baseline still saves every issue",
     )
     check.add_argument("--json", action="store_true", help="print the full result as JSON")
     check.add_argument("--save-baseline", metavar="FILE", help="write the issues found to FILE")
@@ -123,7 +132,6 @@ async def run_check(args: argparse.Namespace) -> dict:
     labels = [f"{w}x{h}" for w, h in pairs]
     conditions = _conditions(args, labels, steps)
     issues: list[dict] = []
-    summaries: list[dict] = []
     notes: list[str] = []
     try:
         for (width, height), label in zip(pairs, labels, strict=True):
@@ -143,13 +151,6 @@ async def run_check(args: argparse.Namespace) -> dict:
             if page.get("http_ok") is False:
                 raise CheckError(f"{args.url} answered HTTP {page.get('http_status')}.")
             issues.extend({"viewport": label, **issue} for issue in payload["issues"])
-            summaries.append(
-                {
-                    "viewport": label,
-                    "issues_count": payload["issues_count"],
-                    "by_severity": payload["by_severity"],
-                }
-            )
             if payload.get("element_cap_reached"):
                 notes.append(
                     f"{label}: scan stopped at the element cap; later findings are missing."
@@ -165,14 +166,25 @@ async def run_check(args: argparse.Namespace) -> dict:
         except BaselineError as exc:
             raise CheckError(str(exc)) from exc
 
+    # The threshold is applied only now: the baseline above was saved with every issue.
     reported = new_issues(issues, known_keys) if args.baseline else issues
+    counted = [i for i in reported if _meets(i, args.min_severity)]
+    summaries = [
+        {
+            "viewport": label,
+            "issues_count": sum(1 for i in counted if i["viewport"] == label),
+            "by_severity": dict(Counter(i["severity"] for i in counted if i["viewport"] == label)),
+        }
+        for label in labels
+    ]
     result: dict[str, Any] = {
-        "status": "issues" if reported else "clean",
-        "exit_code": EXIT_ISSUES if reported else EXIT_CLEAN,
+        "status": "issues" if counted else "clean",
+        "exit_code": EXIT_ISSUES if counted else EXIT_CLEAN,
         "url": args.url,
         "conditions": conditions,
+        "min_severity": args.min_severity,
         "viewports": summaries,
-        "issues_count": len(reported),
+        "issues_count": len(counted),
         "issues": sorted(reported, key=lambda i: SEVERITY_ORDER.get(i["severity"], 3)),
         "notes": notes,
     }
@@ -187,6 +199,10 @@ async def run_check(args: argparse.Namespace) -> dict:
     if args.save_baseline:
         result["baseline_saved"] = {"file": args.save_baseline, "issues": len(issues)}
     return result
+
+
+def _meets(issue: dict, min_severity: str) -> bool:
+    return SEVERITY_ORDER.get(issue["severity"], 3) <= SEVERITY_ORDER[min_severity]
 
 
 def _one_line(text: str) -> str:
@@ -212,22 +228,25 @@ def format_text(result: dict) -> str:
     viewports = ", ".join(v["viewport"] for v in result["viewports"])
     baseline = result.get("baseline")
     lines: list[str] = []
-    if not result["issues"]:
+    threshold = result.get("min_severity", DEFAULT_MIN_SEVERITY)
+    shown = [i for i in result["issues"] if _meets(i, threshold)]
+    hidden = Counter(i["severity"] for i in result["issues"] if not _meets(i, threshold))
+    if not shown:
         scope = "no new layout issues vs baseline" if baseline else "no layout issues"
         known = f" ({baseline['known_issues']} known)" if baseline else ""
         lines.append(f"layout-inspector: {scope} at {viewports}{known}")
     else:
         counts: dict[str, int] = {}
-        for issue in result["issues"]:
+        for issue in shown:
             counts[issue["severity"]] = counts.get(issue["severity"], 0) + 1
         breakdown = ", ".join(f"{n} {sev}" for sev, n in counts.items())
-        total = len(result["issues"])
+        total = len(shown)
         noun = "new layout issue" if baseline else "layout issue"
         lines.append(
             f"layout-inspector: {total} {noun}{'' if total == 1 else 's'} ({breakdown}) "
             f"at {viewports}"
         )
-        for issue in result["issues"][:MAX_TEXT_ISSUES]:
+        for issue in shown[:MAX_TEXT_ISSUES]:
             lines.append(
                 f"[{issue['severity']}] {issue['viewport']} {issue['type']} {issue['element']}: "
                 f"{_one_line(issue['description'])}{_source_suffix(issue)}"
@@ -239,6 +258,14 @@ def format_text(result: dict) -> str:
     if result.get("baseline_saved"):
         saved = result["baseline_saved"]
         lines.append(f"baseline saved to {saved['file']} ({saved['issues']} issues)")
+    if hidden:
+        # Severities in order, so the line reads the same on every run.
+        parts = ", ".join(
+            f"{hidden[sev]} {sev}" for sev in sorted(hidden, key=lambda s: SEVERITY_ORDER.get(s, 3))
+        )
+        lowest = max(hidden, key=lambda s: SEVERITY_ORDER.get(s, 3))
+        noun = "issue" if sum(hidden.values()) == 1 else "issues"
+        lines.append(f"{parts} {noun} not shown (--min-severity {lowest})")
     return "\n".join(lines)
 
 

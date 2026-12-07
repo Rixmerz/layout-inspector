@@ -15,8 +15,9 @@ from layout_inspector import cli
 from layout_inspector.baseline import issue_key
 
 
-def result(issues=(), baseline=None, notes=(), viewports=("1280x720",)):
+def result(issues=(), baseline=None, notes=(), viewports=("1280x720",), min_severity=None):
     return {
+        **({"min_severity": min_severity} if min_severity else {}),
         "issues": list(issues),
         "viewports": [{"viewport": v} for v in viewports],
         "notes": list(notes),
@@ -82,6 +83,45 @@ def test_source_hints_are_shown_when_present():
 def test_notes_are_appended_even_when_clean():
     text = cli.format_text(result(notes=["scan stopped"]))
     assert text.splitlines()[-1] == "note: scan stopped"
+
+
+# ── Severity threshold ───────────────────────────────────────────
+
+
+def test_issues_below_the_threshold_are_not_listed_or_counted():
+    issues = [item("error", 0), item("warning", 1), item("info", 2), item("info", 3)]
+    lines = cli.format_text(result(issues)).splitlines()
+    assert lines[0].startswith("layout-inspector: 2 layout issues (1 error, 1 warning)")
+    assert len(lines) == 4 and not any("div.d2" in line for line in lines)
+    assert lines[-1] == "2 info issues not shown (--min-severity info)"
+
+
+def test_a_clean_result_still_says_what_was_hidden():
+    text = cli.format_text(result([item("info")]))
+    assert text.splitlines() == [
+        "layout-inspector: no layout issues at 1280x720",
+        "1 info issue not shown (--min-severity info)",
+    ]
+
+
+def test_hidden_counts_are_named_per_severity_and_point_at_the_lowest():
+    issues = [item("warning", 0), item("info", 1), item("info", 2), item("error", 3)]
+    text = cli.format_text(result(issues, min_severity="error"))
+    assert text.splitlines()[-1] == "1 warning, 2 info issues not shown (--min-severity info)"
+    text = cli.format_text(result([item("warning")], min_severity="error"))
+    assert text.splitlines()[-1] == "1 warning issue not shown (--min-severity warning)"
+
+
+def test_a_lower_threshold_shows_everything_and_hides_nothing():
+    text = cli.format_text(result([item("info")], min_severity="info"))
+    assert "[info] 1280x720" in text and "not shown" not in text
+
+
+def test_the_default_threshold_is_warning():
+    args = cli.build_parser().parse_args(["check", "http://x.test"])
+    assert args.min_severity == "warning"
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["check", "u", "--min-severity", "fatal"])
 
 
 # ── Could-not-run, no browser involved ───────────────────────────
@@ -182,7 +222,7 @@ async def test_a_broken_page_exits_1_and_lists_issues(browser_pool):
 
 @integration
 async def test_json_output_is_the_full_result(browser_pool):
-    code, out, _ = await check(url("test_page.html"), "--json")
+    code, out, _ = await check(url("test_page.html"), "--min-severity", "info", "--json")
     payload = json.loads(out)
     assert code == 1 and payload["status"] == "issues" and payload["exit_code"] == 1
     assert payload["issues_count"] == len(payload["issues"]) > cli.MAX_TEXT_ISSUES - 1
@@ -215,7 +255,9 @@ async def test_baseline_reports_only_new_issues_and_tolerates_pixel_shifts(brows
     )
 
     # An additional, different problem: only that one is reported.
-    code, out, _ = await check(url("shifting.html") + "?extra=1", "--baseline", baseline)
+    code, out, _ = await check(
+        url("shifting.html") + "?extra=1", "--baseline", baseline, "--min-severity", "info"
+    )
     assert code == 1
     lines = out.strip().splitlines()
     assert lines[0].startswith("layout-inspector: 1 new layout issue")
@@ -235,14 +277,18 @@ async def test_conditions_and_steps_reach_the_check(browser_pool, tmp_path):
     assert (await check(url("conditions.html")))[0] == 0
     assert (await check(url("conditions.html"), "--color-scheme", "dark"))[0] == 1
     assert (await check(url("conditions.html"), "--zoom", "2"))[0] == 1
-    assert (await check(url("conditions.html"), "--long-text"))[0] == 1
+    assert (await check(url("conditions.html"), "--long-text", "--min-severity", "info"))[0] == 1
 
     steps = tmp_path / "steps.json"
     steps.write_text('[{"click": "#open-modal"}]')
     assert (await check(url("steps.html")))[0] == 0
-    code, out, _ = await check(url("steps.html"), "--steps", str(steps), "--long-text")
+    code, out, _ = await check(
+        url("steps.html"), "--steps", str(steps), "--long-text", "--min-severity", "info"
+    )
     assert code == 1 and "modal-body" in out
-    code, out, _ = await check(url("steps.html"), "--steps", '[{"click": "#open-modal"}]')
+    code, out, _ = await check(
+        url("steps.html"), "--steps", '[{"click": "#open-modal"}]', "--min-severity", "info"
+    )
     assert code == 1 and "modal-body" in out
 
 
@@ -280,6 +326,48 @@ async def test_baseline_file_errors_exit_2_before_the_browser_starts(browser_poo
     assert code == 2 and "baseline" in err.lower()
     code, _, err = await check(url("clean.html"), "--save-baseline", str(tmp_path / "x" / "y.json"))
     assert code == 2 and "Cannot write" in err
+
+
+@integration
+async def test_min_severity_filters_exit_code_text_and_json(browser_pool):
+    page = url("test_page.html")
+    everything = json.loads((await check(page, "--min-severity", "info", "--json"))[1])
+    severities = {i["severity"] for i in everything["issues"]}
+    assert {"info", "error"} <= severities  # the fixture must exercise the threshold
+    assert everything["min_severity"] == "info"
+    assert everything["issues_count"] == len(everything["issues"])
+
+    code, out, _ = await check(page, "--json")  # default: warning
+    default = json.loads(out)
+    visible = [i for i in default["issues"] if i["severity"] != "info"]
+    assert code == 1 and default["min_severity"] == "warning"
+    assert len(default["issues"]) == len(everything["issues"])  # JSON keeps every issue
+    assert default["issues_count"] == len(visible) < len(everything["issues"])
+    assert sum(v["issues_count"] for v in default["viewports"]) == len(visible)
+
+    code, out, _ = await check(page)
+    assert code == 1 and "[info]" not in out
+    assert out.splitlines()[-1].endswith("not shown (--min-severity info)")
+
+    errors = [i for i in everything["issues"] if i["severity"] == "error"]
+    code, out, _ = await check(page, "--min-severity", "error")
+    assert code == 1 and out.count("[error]") == len(errors) and "[warning]" not in out
+
+
+@integration
+async def test_save_baseline_keeps_every_issue_whatever_the_threshold(browser_pool, tmp_path):
+    page = url("test_page.html")
+    full = tmp_path / "full.json"
+    narrow = tmp_path / "narrow.json"
+    await check(page, "--min-severity", "info", "--save-baseline", str(full))
+    code, out, _ = await check(page, "--min-severity", "error", "--save-baseline", str(narrow))
+    assert code == 1
+    saved = json.loads(narrow.read_text())["issues"]
+    assert saved == json.loads(full.read_text())["issues"]
+    assert {i["severity"] for i in saved} >= {"info", "error"}
+    # Lowering the threshold later finds nothing new.
+    code, out, _ = await check(page, "--min-severity", "info", "--baseline", str(narrow))
+    assert code == 0 and "no new layout issues" in out
 
 
 def test_issue_keys_in_saved_baselines_match_the_runtime_identity():

@@ -14,6 +14,13 @@ This project follows [Semantic Versioning](https://semver.org/).
   baseline: nothing new), 1 when issues are found, 2 when the check could
   not run. Default output is one line when clean, otherwise one capped line
   per issue.
+- `--min-severity {info,warning,error}` (default `warning`): issues below it
+  are not listed and do not affect the exit code, so `info` overlaps the
+  detector calls "likely intentional" no longer fail a hook. A trailing line
+  reports how many were hidden, also on a clean result. With `--baseline` it
+  decides which new issues count; `--save-baseline` still saves every issue.
+  `--json` keeps all issues and adds `min_severity`; its summary and exit
+  code follow the threshold.
 - Baselines identify an issue by viewport, type and selectors, ignoring
   pixel magnitudes, so only genuinely new issues are reported.
 
