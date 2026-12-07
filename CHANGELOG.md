@@ -5,6 +5,18 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — command line with exit codes
+
+- `layout-inspector check URL`, a second console script next to
+  `layout-inspector-mcp`: the `detect_issues` detection with `--viewport`
+  (repeatable), `--steps`, `--color-scheme`, `--zoom`, `--long-text`,
+  `--json`, `--save-baseline` and `--baseline`. Exit 0 when clean (with a
+  baseline: nothing new), 1 when issues are found, 2 when the check could
+  not run. Default output is one line when clean, otherwise one capped line
+  per issue.
+- Baselines identify an issue by viewport, type and selectors, ignoring
+  pixel magnitudes, so only genuinely new issues are reported.
+
 ### Added — source hints
 
 - `element_context` returns `source_hints`: the matched author CSS rules for

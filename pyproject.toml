@@ -27,6 +27,7 @@ Issues = "https://github.com/Rixmerz/layout-inspector/issues"
 
 [project.scripts]
 layout-inspector-mcp = "layout_inspector.server:main"
+layout-inspector = "layout_inspector.cli:main"
 
 [dependency-groups]
 dev = [
