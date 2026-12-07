@@ -34,6 +34,7 @@ from .browser import (
     pool,
 )
 from .issues import detect_layout_issues, diff_viewport_issues
+from .source_hints import css_rule_hints
 from .steps import StepError, parse_steps
 
 log = logging.getLogger("layout_inspector")
@@ -42,6 +43,8 @@ DEFAULT_VIEWPORTS = ["375x667", "768x1024", "1280x720", "1920x1080"]
 DEFAULT_VIEWPORTS_CSV = ",".join(DEFAULT_VIEWPORTS)
 WAIT_UNTIL_VALUES = ("load", "domcontentloaded", "networkidle", "commit")
 MAX_VIEWPORTS = 8
+# Issues past this many get no source hint; one script call covers all of them.
+MAX_HINTED_ISSUES = 25
 # Above this, pretty-printing costs more tokens than the readability buys.
 COMPACT_THRESHOLD = 20_000
 # Fields the caller rarely needs; dropped unless verbose.
@@ -227,6 +230,21 @@ async def _measure(url: str, **kwargs):
                 "goes network-idle."
             ) from exc
         raise _fail(f"Could not load {url}: {message}") from exc
+
+
+async def _attach_source_hints(page, issues: list[dict]) -> None:
+    """Add `source` (component name, source location) where the page exposes it."""
+    selectors = list(dict.fromkeys(i["element"] for i in issues[:MAX_HINTED_ISSUES]))
+    if not selectors:
+        return
+    try:
+        hints = await page.evaluate(scripts.load(scripts.SOURCE_HINTS), selectors)
+    except PlaywrightError:
+        log.debug("source hints failed", exc_info=True)
+        return
+    for issue in issues[:MAX_HINTED_ISSUES]:
+        if issue["element"] in hints:
+            issue["source"] = hints[issue["element"]]
 
 
 # ── Server ───────────────────────────────────────────────────────
@@ -447,15 +465,15 @@ async def detect_issues(
             },
         )
         data = _check_script_result(raw, what="detect_issues")
-
-    issues = detect_layout_issues(
-        data["elements"],
-        data["viewport"],
-        page_scrolls_horizontally=data.get("page_scrolls_horizontally"),
-        overflow_culprits=data.get("overflow_culprits"),
-        has_viewport_meta=data.get("has_viewport_meta"),
-        max_issues=max_issues,
-    )
+        issues = detect_layout_issues(
+            data["elements"],
+            data["viewport"],
+            page_scrolls_horizontally=data.get("page_scrolls_horizontally"),
+            overflow_culprits=data.get("overflow_culprits"),
+            has_viewport_meta=data.get("has_viewport_meta"),
+            max_issues=max_issues,
+        )
+        await _attach_source_hints(page, issues)
     counts = {"error": 0, "warning": 0, "info": 0}
     for issue in issues:
         counts[issue["severity"]] = counts.get(issue["severity"], 0) + 1
@@ -501,7 +519,11 @@ async def element_context(
     grid, wrapping, transforms), its parent's layout styles, sibling rects, the
     full chain of ancestors that create a stacking context and the property
     responsible for each, every ancestor that clips it, and what actually paints
-    over its centre.
+    over its centre. When available, `source_hints` says where it comes from:
+    the author CSS rules that set its layout properties (stylesheet URL and
+    line, in cascade order, the last normally winning) and the component name
+    or source file a dev-mode framework or source plugin exposes. Fields the
+    page does not expose are omitted, never guessed.
 
     Args:
         url: Page URL or file:// path.
@@ -534,6 +556,13 @@ async def element_context(
     ) as (page, diagnostics):
         raw = await page.evaluate(scripts.load(scripts.ELEMENT_CONTEXT), {"selector": selector})
         data = _check_script_result(raw, what="element_context")
+        hints: dict[str, Any] = {}
+        if framework := data.pop("frameworkSource", None):
+            hints["framework_source"] = framework
+        if css_rules := await css_rule_hints(page, selector):
+            hints["css_rules"] = css_rules
+        if hints:
+            data["source_hints"] = hints
 
     data["page"] = diagnostics.to_dict()
     if data.get("matched", 1) > 1:

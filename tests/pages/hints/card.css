@@ -1,0 +1,11 @@
+/* line 1 of the stylesheet */
+.card {
+  width: 300px;
+  margin: 0 auto;
+  color: red;
+}
+
+#plain {
+  width: 200px !important;
+  overflow: hidden;
+}

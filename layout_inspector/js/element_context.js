@@ -161,6 +161,7 @@ return {
     stackingContext: stackingContext,
     clippingAncestors: clippingAncestors,
     occludedBy: occludedBy,
+    frameworkSource: liSourceHints(el),
     viewport: {
         w: window.innerWidth,
         h: window.innerHeight,

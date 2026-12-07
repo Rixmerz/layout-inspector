@@ -74,7 +74,14 @@ def test_lean_mode_drops_the_bulky_fields():
 
 
 @pytest.mark.parametrize(
-    "name", [scripts.EXTRACT_LAYOUT, scripts.ELEMENT_CONTEXT, scripts.ACCESSIBILITY]
+    "name",
+    [
+        scripts.EXTRACT_LAYOUT,
+        scripts.ELEMENT_CONTEXT,
+        scripts.ACCESSIBILITY,
+        scripts.LONG_TEXT,
+        scripts.SOURCE_HINTS,
+    ],
 )
 def test_every_script_gets_the_shared_helpers(name):
     source = scripts.load(name)

@@ -90,6 +90,15 @@ The same tools take three optional conditions, so a page is checked in more than
 - `zoom` (a factor from 0.25 to 5, e.g. `2.0`): simulates browser zoom. It is emulated the way Chromium does it: the window stays `viewport_width` x `viewport_height`, the CSS viewport shrinks to that divided by the factor and `devicePixelRatio` grows by it. So at `zoom: 2.0` a 1280x720 window is measured as a 640x360 CSS px viewport, and media queries, `vw`/`vh` and `innerWidth` all see 640. CSS `zoom` or a page scale factor would leave media queries untouched, which is not what browser zoom does; the reported `viewport` and a `page.notes` entry state the effective size. This is the WCAG 1.4.4 / 1.4.10 case (200% zoom, 320px reflow).
 - `long_text` (with `long_text_factor`, 2 to 10, default 3): repeats every visible text node and every input placeholder that many times, separated by spaces, after any `steps` have run. Text the CSS lets wrap just wraps; a box with `nowrap`, `text-overflow` or a fixed size shows the truncation or overflow a real long translation or username would cause. Capped at 4000 characters per node.
 
+### Source hints
+
+`element_context` answers "which source produces this?" in a `source_hints` object. It is best-effort, and a field the page does not expose is left out rather than guessed.
+
+- `css_rules`: the author CSS declarations that set the element's layout properties (`width`, `margin`, `overflow`, `position`, `z-index`, flex/grid, ...), read from Chromium's own matched rules (CDP `CSS.getMatchedStylesForNode`). Per property, a list in cascade order, the last normally winning: `value`, `selector` (the one that matched, or `style attribute`), stylesheet `url` and 1-based `line` (for an inline `<style>`, the page URL and the line in the document), `media` when the rule sits in an `@media`, and `important` for `!important`. Source maps are not resolved; when a stylesheet declares one, its URL is given as `source_map`. User-agent rules are excluded.
+- `framework_source`: `component` and `source` (`file`, `line`, `column`) with `via` naming where each came from. Read from React dev-build fibers (`_debugSource` on the element's fiber, nearest component name; production builds are skipped because their names are minified), Vue 2/3 (`__file`, component name), Svelte dev (`__svelte_meta`), Angular dev (`ng.getOwningComponent`), and the `data-*` attributes of common dev plugins (`data-v-inspector`, `data-insp-path`, `data-inspector-*`, `data-sentry-component`/`data-sentry-source-file`). React 19 no longer records `_debugSource`, so there only the component name appears.
+
+`detect_issues` attaches `framework_source`'s `component`/`source`/`via` to an issue as `source` when the element exposes them (first 25 issues). CSS rules are not looked up per issue; call `element_context` on the reported selector for those.
+
 ### Example
 
 `detect_issues` at `375x667` against a page with a 1500px box and a fixed header:

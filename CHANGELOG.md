@@ -5,6 +5,16 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — source hints
+
+- `element_context` returns `source_hints`: the matched author CSS rules for
+  the layout-relevant properties (stylesheet URL, line, media, `!important`,
+  in cascade order, from CDP `CSS.getMatchedStylesForNode`) and, when a
+  dev-mode framework or source plugin exposes it, the component name and
+  source location (React fiber, Vue, Svelte, Angular, `data-*` attributes).
+  Absent data is omitted, never guessed. `detect_issues` adds a `source` to
+  issues whose element exposes one.
+
 ### Added — render conditions
 
 - `color_scheme` (`light`/`dark`), `zoom` and `long_text`/`long_text_factor` on
