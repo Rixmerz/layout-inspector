@@ -22,6 +22,8 @@ from playwright.async_api import (
     Error as PlaywrightError,
 )
 
+from .steps import Step, run_steps
+
 log = logging.getLogger("layout_inspector")
 
 DEFAULT_NAV_TIMEOUT_MS = 15_000
@@ -219,6 +221,7 @@ class BrowserPool:
         mobile: bool | None = None,
         full_page: bool = False,
         scroll_y: int = 0,
+        steps: list[Step] | None = None,
     ) -> AsyncIterator[tuple[Page, PageDiagnostics]]:
         """Open `url`, settle it, and hand back the page plus what went wrong."""
         # Narrow viewports get touch input semantics by default; full phone
@@ -288,6 +291,9 @@ class BrowserPool:
                             f"wait_for selector {wait_for!r} never appeared within "
                             f"{wait_for_timeout_ms}ms; measured without it."
                         )
+
+                if steps:
+                    await run_steps(page, steps)
 
                 if full_page:
                     await _scroll_through(page)

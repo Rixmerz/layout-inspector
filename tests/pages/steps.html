@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layout Inspector interaction states</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+
+  /* Clean until the button is clicked: the modal's body text cannot fit its box. */
+  #modal { display: none; position: fixed; top: 80px; left: 40px; width: 320px; background: #fff; border: 1px solid #333; padding: 16px; }
+  #modal.open { display: block; }
+  .modal-body { width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Validation error appears on input and overflows its box. */
+  #email-error { display: none; width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #b00; }
+  #email-error.shown { display: block; }
+
+  /* Shown only while hovered. */
+  .has-menu { position: relative; width: 120px; height: 30px; background: #eee; margin-top: 120px; }
+  .menu { display: none; width: 80px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .has-menu:hover .menu { display: block; }
+
+  #toast { display: none; width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #toast.shown { display: block; }
+  #late { width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+  <button id="open-modal">Open</button>
+  <div id="modal" role="dialog">
+    <div class="modal-body">A body of text that is far wider than its box allows</div>
+    <button id="close-modal">Close</button>
+  </div>
+
+  <input id="email" type="text" placeholder="email">
+  <div id="email-error">Enter a valid email address such as name@example.com</div>
+
+  <div class="has-menu">Hover me<div class="menu">A menu entry that is too long</div></div>
+
+  <div id="toast">Saved successfully, a long confirmation</div>
+
+  <script>
+    document.getElementById('open-modal').addEventListener('click', () =>
+      document.getElementById('modal').classList.add('open'));
+    document.getElementById('close-modal').addEventListener('click', () =>
+      document.getElementById('modal').classList.remove('open'));
+    document.getElementById('email').addEventListener('input', (e) =>
+      document.getElementById('email-error').classList.toggle('shown', !e.target.value.includes('@')));
+    document.getElementById('email').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('toast').classList.add('shown');
+    });
+    setTimeout(() => {
+      const el = document.createElement('div');
+      el.id = 'late';
+      el.textContent = 'Loaded late, and too long for its box';
+      document.body.appendChild(el);
+    }, 2500);
+  </script>
+</body>
+</html>

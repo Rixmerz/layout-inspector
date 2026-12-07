@@ -5,6 +5,16 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — interaction steps
+
+- `steps` on `detect_issues`, `inspect_layout`, `element_context`,
+  `compare_viewports`, `accessibility_spatial` and `check_design_system`: an
+  ordered list of single-action objects (`click`, `hover`, `fill` with
+  `value`, `press`, `wait_for`, `wait_ms`) run after the page loads and
+  before measuring, to reach states behind an interaction such as an open
+  modal or a validation error. Validated strictly, no JavaScript evaluation;
+  a bad or timed-out step errors with its index and action.
+
 ### Changed
 
 - The manifest's words for locks are under `locks`, the name locks reads first,

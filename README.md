@@ -63,6 +63,25 @@ Every tool takes a `url` — an `http(s)://` address or a `file://` path.
 
 Shared arguments: `viewport_width`, `viewport_height`, `root_selector` (scope to a subtree — errors if it matches nothing), `wait_for` (block on a selector for late content), `wait_until` (`networkidle`, `load`, `domcontentloaded`, `commit`), `timeout_ms`, `full_page` (scroll once to trigger lazy loading), `scroll_y` (measure at an offset, for sticky behaviour), and `mobile` (full phone emulation, opt-in).
 
+### Interaction steps
+
+Every measuring tool (`detect_issues`, `inspect_layout`, `element_context`, `compare_viewports`, `accessibility_spatial`, `check_design_system`) takes an optional `steps` list, run after the page loads and before it is measured. It reaches states a plain URL never shows: an open modal, a validation error, a filled form.
+
+```json
+"steps": [
+  {"click": "#open-modal"},
+  {"wait_for": "#modal.open"},
+  {"fill": "#email", "value": "not-an-email"},
+  {"press": "Enter"},
+  {"hover": ".has-menu"},
+  {"wait_ms": 300}
+]
+```
+
+Each step is an object with exactly one action: `click`, `hover` and `wait_for` take a selector; `fill` takes a selector plus `value` (a string, `""` clears the field); `press` takes a key name (`Enter`, `Escape`, `Control+A`) and acts on the focused element; `wait_ms` takes 1 to 10000. Selectors are Playwright selectors (CSS, `text=...`). There is no way to run JavaScript, and at most 50 steps are accepted.
+
+Steps are validated before the browser starts. A malformed step, or one that fails or times out (5s each), aborts the call with an error naming it, e.g. ``steps[1] (click '#does-not-exist') failed: timed out after 5000ms``. Steps run in a single page, so a state reached by one step is the state the next one sees; `compare_viewports` replays them at every viewport.
+
 ### Example
 
 `detect_issues` at `375x667` against a page with a 1500px box and a fixed header:

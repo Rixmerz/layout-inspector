@@ -28,6 +28,7 @@ from .browser import (
     pool,
 )
 from .issues import detect_layout_issues, diff_viewport_issues
+from .steps import StepError, parse_steps
 
 log = logging.getLogger("layout_inspector")
 
@@ -151,6 +152,14 @@ def _validate_wait_until(value: str) -> str:
     return value
 
 
+def _render_options(steps: list[dict[str, Any]] | str | None) -> dict[str, Any]:
+    """Validate the interaction steps into keyword arguments for `_measure`."""
+    try:
+        return {"steps": parse_steps(steps)}
+    except StepError as exc:
+        raise _fail(str(exc)) from exc
+
+
 def _validate_url(url: str) -> str:
     url = (url or "").strip()
     if not url:
@@ -173,7 +182,7 @@ async def _measure(url: str, **kwargs):
     try:
         async with pool.page(url, **kwargs) as (page, diagnostics):
             yield page, diagnostics
-    except BrowserUnavailable as exc:
+    except (BrowserUnavailable, StepError) as exc:
         raise _fail(str(exc)) from exc
     except PlaywrightError as exc:
         message = str(exc)
@@ -265,6 +274,7 @@ async def inspect_layout(
     mobile: bool | None = None,
     full_page: bool = False,
     scroll_y: int = 0,
+    steps: list[dict[str, Any]] | str | None = None,
 ) -> str:
     """Extracts the computed layout tree of a web page.
 
@@ -287,9 +297,11 @@ async def inspect_layout(
         mobile: Full phone emulation (device pixel ratio, mobile UA, and the phone layout viewport). Off by default; widths <= 480 already get touch input semantics.
         full_page: Scroll the page once to trigger lazy loading, then measure at the top.
         scroll_y: Measure after scrolling to this vertical offset, for sticky behaviour.
+        steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
     """
     async with _measure(
         url,
+        **_render_options(steps),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -343,6 +355,7 @@ async def detect_issues(
     mobile: bool | None = None,
     full_page: bool = False,
     scroll_y: int = 0,
+    steps: list[dict[str, Any]] | str | None = None,
 ) -> str:
     """Scans a page for layout defects and returns them worst-first.
 
@@ -368,9 +381,11 @@ async def detect_issues(
         mobile: Full phone emulation (device pixel ratio, mobile UA, and the phone layout viewport). Off by default; widths <= 480 already get touch input semantics.
         full_page: Scroll the page once to trigger lazy loading, then measure at the top.
         scroll_y: Measure after scrolling to this vertical offset.
+        steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
     """
     async with _measure(
         url,
+        **_render_options(steps),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -431,6 +446,7 @@ async def element_context(
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     mobile: bool | None = None,
     scroll_y: int = 0,
+    steps: list[dict[str, Any]] | str | None = None,
 ) -> str:
     """Root-causes one element: why it sits where it sits.
 
@@ -450,11 +466,13 @@ async def element_context(
         timeout_ms: Navigation timeout in milliseconds.
         mobile: Full phone emulation (device pixel ratio, mobile UA, and the phone layout viewport). Off by default; widths <= 480 already get touch input semantics.
         scroll_y: Measure after scrolling to this vertical offset.
+        steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
     """
     if not selector or not selector.strip():
         raise _fail("selector is required.")
     async with _measure(
         url,
+        **_render_options(steps),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -485,6 +503,7 @@ async def compare_viewports(
     wait_until: str = "networkidle",
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     include_details: bool = False,
+    steps: list[dict[str, Any]] | str | None = None,
 ) -> str:
     """Compares layout across viewport sizes and names the responsive regressions.
 
@@ -502,6 +521,7 @@ async def compare_viewports(
         wait_until: Navigation wait: 'networkidle', 'load' or 'domcontentloaded'.
         timeout_ms: Navigation timeout in milliseconds.
         include_details: Include the full per-viewport issue lists, not just the diff.
+        steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
     """
     pairs = _parse_viewports(viewports)
     script = scripts.load(scripts.EXTRACT_LAYOUT)
@@ -509,6 +529,7 @@ async def compare_viewports(
     async def measure(width: int, height: int) -> dict:
         async with _measure(
             url,
+            **_render_options(steps),
             viewport_width=width,
             viewport_height=height,
             wait_for=wait_for,
@@ -578,6 +599,7 @@ async def accessibility_spatial(
     wait_until: str = "networkidle",
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     mobile: bool | None = None,
+    steps: list[dict[str, Any]] | str | None = None,
 ) -> str:
     """Checks spatial accessibility: target sizes and covered controls.
 
@@ -596,9 +618,11 @@ async def accessibility_spatial(
         wait_until: Navigation wait: 'networkidle', 'load' or 'domcontentloaded'.
         timeout_ms: Navigation timeout in milliseconds.
         mobile: Full phone emulation (device pixel ratio, mobile UA, and the phone layout viewport). Off by default; widths <= 480 already get touch input semantics.
+        steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
     """
     async with _measure(
         url,
+        **_render_options(steps),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
@@ -672,6 +696,7 @@ async def check_design_system(
     wait_until: str = "networkidle",
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     mobile: bool | None = None,
+    steps: list[dict[str, Any]] | str | None = None,
 ) -> str:
     """Checks the rendered page against the design system it is built on.
 
@@ -696,9 +721,11 @@ async def check_design_system(
         wait_until: Navigation wait: 'networkidle', 'load' or 'domcontentloaded'.
         timeout_ms: Navigation timeout in milliseconds.
         mobile: Full phone emulation. Off by default.
+        steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
     """
     async with _measure(
         url,
+        **_render_options(steps),
         viewport_width=viewport_width,
         viewport_height=viewport_height,
         wait_for=wait_for,
