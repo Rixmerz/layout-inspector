@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layout Inspector render conditions</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+
+  /* Fine by default; widens the document only in dark mode. */
+  .theme-box { width: 300px; height: 20px; background: #ddd; }
+  @media (prefers-color-scheme: dark) { .theme-box { width: 2000px; } }
+
+  /* Fits at 100%; at 200% zoom the CSS viewport is 640px and the query applies. */
+  .zoom-box { width: 300px; height: 20px; background: #dde; }
+  @media (max-width: 700px) { .zoom-box { width: 2000px; } }
+
+  /* "Save" fits; repeated, it does not. */
+  .chip { width: 90px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #eed; }
+  /* Wraps instead of overflowing, so long text must not be reported. */
+  .wraps { width: 90px; background: #ede; }
+</style>
+</head>
+<body>
+  <div class="theme-box"></div>
+  <div class="zoom-box"></div>
+  <div class="chip">Save</div>
+  <div class="wraps">Save</div>
+  <input class="search" type="text" placeholder="Search">
+  <p class="scheme" id="scheme"></p>
+  <script>
+    document.getElementById('scheme').textContent =
+      matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  </script>
+</body>
+</html>

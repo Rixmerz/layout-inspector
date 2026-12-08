@@ -172,3 +172,99 @@ function liClipsX(style) {
 function liClipsY(style) {
     return style.overflowY !== 'visible';
 }
+
+// "path:line:col" (optionally ":tag" after, as code-inspector-plugin writes it).
+function liParseLoc(text) {
+    var m = /^(.+?):(\d+)(?::(\d+))?(?::[\w.-]+)?$/.exec(text || '');
+    if (!m) return null;
+    var out = { file: m[1], line: Number(m[2]) };
+    if (m[3]) out.column = Number(m[3]);
+    return out;
+}
+
+// Where the element comes from, as far as a dev-mode framework or a source
+// plugin says so. Returns null when nothing is exposed: never a guess.
+function liSourceHints(el) {
+    var out = {};
+    function note(key, value, via) {
+        if (value && out[key] === undefined) {
+            out[key] = value;
+            if (!out.via) out.via = [];
+            if (out.via.indexOf(via) === -1) out.via.push(via);
+        }
+    }
+    function fileLoc(file, line, column) {
+        if (!file) return null;
+        var loc = { file: String(file) };
+        if (line) loc.line = Number(line);
+        if (column) loc.column = Number(column);
+        return loc;
+    }
+    try {
+        var keys = Object.keys(el);
+        for (var i = 0; i < keys.length; i++) {
+            var key = keys[i];
+            if (key.indexOf('__reactFiber$') !== 0 && key.indexOf('__reactInternalInstance$') !== 0) continue;
+            var fiber = el[key];
+            // Dev builds define _debugOwner on every fiber; production builds
+            // do not, and their component names are minified.
+            if (!fiber || !('_debugOwner' in fiber)) break;
+            out.framework = 'react';
+            if (fiber._debugSource) {
+                note('source', fileLoc(fiber._debugSource.fileName, fiber._debugSource.lineNumber,
+                    fiber._debugSource.columnNumber), 'react _debugSource');
+            }
+            for (var f = fiber.return, depth = 0; f && depth < 60; f = f.return, depth++) {
+                var t = f.type;
+                if (typeof t !== 'function' && !(t && typeof t === 'object')) continue;
+                var name = t.displayName || t.name
+                    || (t.render && (t.render.displayName || t.render.name))
+                    || (t.type && (t.type.displayName || t.type.name));
+                note('component', name, 'react fiber');
+                break;
+            }
+            break;
+        }
+    } catch (e) { /* hints are best-effort */ }
+    try {
+        var vc = el.__vueParentComponent;
+        if (vc && vc.type) {
+            out.framework = out.framework || 'vue';
+            note('component', vc.type.name || vc.type.__name, 'vue component');
+            note('source', fileLoc(vc.type.__file), 'vue __file');
+        } else if (el.__vue__ && el.__vue__.$options) {
+            out.framework = out.framework || 'vue';
+            note('component', el.__vue__.$options.name, 'vue component');
+            note('source', fileLoc(el.__vue__.$options.__file), 'vue __file');
+        }
+    } catch (e) { /* best-effort */ }
+    try {
+        var meta = el.__svelte_meta;
+        if (meta && meta.loc) {
+            out.framework = out.framework || 'svelte';
+            note('source', fileLoc(meta.loc.file, meta.loc.line, meta.loc.column), 'svelte __svelte_meta');
+        }
+    } catch (e) { /* best-effort */ }
+    try {
+        if (window.ng && typeof window.ng.getOwningComponent === 'function') {
+            var owner = window.ng.getOwningComponent(el);
+            if (owner && owner.constructor && owner.constructor.name) {
+                out.framework = out.framework || 'angular';
+                note('component', owner.constructor.name, 'angular ng.getOwningComponent');
+            }
+        }
+    } catch (e) { /* best-effort */ }
+    try {
+        // Attributes written by common dev-time source plugins.
+        note('source', liParseLoc(el.getAttribute('data-v-inspector')), 'data-v-inspector');
+        note('source', liParseLoc(el.getAttribute('data-insp-path')), 'data-insp-path');
+        var rel = el.getAttribute('data-inspector-relative-path');
+        if (rel) {
+            note('source', fileLoc(rel, el.getAttribute('data-inspector-line'),
+                el.getAttribute('data-inspector-column')), 'data-inspector-*');
+        }
+        note('component', el.getAttribute('data-sentry-component'), 'data-sentry-component');
+        note('source', fileLoc(el.getAttribute('data-sentry-source-file')), 'data-sentry-source-file');
+    } catch (e) { /* best-effort */ }
+    return out.component || out.source ? out : null;
+}

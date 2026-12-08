@@ -5,6 +5,56 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0]
+
+### Added — command line with exit codes
+
+- `layout-inspector check URL`, a second console script next to
+  `layout-inspector-mcp`: the `detect_issues` detection with `--viewport`
+  (repeatable), `--steps`, `--color-scheme`, `--zoom`, `--long-text`,
+  `--json`, `--save-baseline` and `--baseline`. Exit 0 when clean (with a
+  baseline: nothing new), 1 when issues are found, 2 when the check could
+  not run. Default output is one line when clean, otherwise one capped line
+  per issue.
+- `--min-severity {info,warning,error}` (default `warning`): issues below it
+  are not listed and do not affect the exit code, so `info` overlaps the
+  detector calls "likely intentional" no longer fail a hook. A trailing line
+  reports how many were hidden, also on a clean result. With `--baseline` it
+  decides which new issues count; `--save-baseline` still saves every issue.
+  `--json` keeps all issues and adds `min_severity`; its summary and exit
+  code follow the threshold.
+- Baselines identify an issue by viewport, type and selectors, ignoring
+  pixel magnitudes, so only genuinely new issues are reported.
+
+### Added — source hints
+
+- `element_context` returns `source_hints`: the matched author CSS rules for
+  the layout-relevant properties (stylesheet URL, line, media, `!important`,
+  in cascade order, from CDP `CSS.getMatchedStylesForNode`) and, when a
+  dev-mode framework or source plugin exposes it, the component name and
+  source location (React fiber, Vue, Svelte, Angular, `data-*` attributes).
+  Absent data is omitted, never guessed. `detect_issues` adds a `source` to
+  issues whose element exposes one.
+
+### Added — render conditions
+
+- `color_scheme` (`light`/`dark`), `zoom` and `long_text`/`long_text_factor` on
+  the same six tools. `zoom` emulates browser zoom by shrinking the CSS
+  viewport by the factor and raising the device pixel ratio by it, so media
+  queries and viewport units respond as they do in a zoomed browser.
+  `long_text` repeats visible text and input placeholders to expose overflow
+  and truncation. Defaults leave existing behaviour unchanged.
+
+### Added — interaction steps
+
+- `steps` on `detect_issues`, `inspect_layout`, `element_context`,
+  `compare_viewports`, `accessibility_spatial` and `check_design_system`: an
+  ordered list of single-action objects (`click`, `hover`, `fill` with
+  `value`, `press`, `wait_for`, `wait_ms`) run after the page loads and
+  before measuring, to reach states behind an interaction such as an open
+  modal or a validation error. Validated strictly, no JavaScript evaluation;
+  a bad or timed-out step errors with its index and action.
+
 ### Changed
 
 - The manifest's words for locks are under `locks`, the name locks reads first,

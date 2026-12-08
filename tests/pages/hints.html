@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Layout Inspector source hints</title>
+<link rel="stylesheet" href="hints/card.css">
+<style>
+  .card { padding: 8px; }
+  .nowrap { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (min-width: 100px) {
+    .card { max-width: 150px; }
+  }
+</style>
+</head>
+<body>
+  <div class="card" id="plain" style="height: 40px">Plain element, only CSS to point at</div>
+  <div class="card" id="vue-like" data-v-inspector="src/components/Card.vue:12:5">Vue plugin attribute</div>
+  <div class="card nowrap" id="react-like">React dev fiber with a rather long label</div>
+  <div class="card" id="svelte-like">Svelte dev meta</div>
+  <div class="card nowrap" id="sentry" data-sentry-component="PricingCard" data-sentry-source-file="PricingCard.tsx">Sentry attributes and a long label</div>
+  <script>
+    // Shaped like what each framework attaches in dev mode.
+    const react = document.getElementById('react-like');
+    const component = { type: function PricingTable() {}, return: null, _debugOwner: null };
+    react['__reactFiber$abc123'] = {
+      _debugOwner: null,
+      _debugSource: { fileName: '/src/App.tsx', lineNumber: 42, columnNumber: 7 },
+      return: component,
+    };
+    document.getElementById('svelte-like').__svelte_meta = {
+      loc: { file: 'src/Card.svelte', line: 9, column: 2 },
+    };
+    // A production React build: fibers exist but carry no debug fields.
+    document.getElementById('plain').__reactFiber$prod = { return: { type: function t() {} } };
+  </script>
+</body>
+</html>

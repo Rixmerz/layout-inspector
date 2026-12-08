@@ -1,6 +1,6 @@
 [project]
 name = "layout-inspector-mcp"
-version = "0.6.0"
+version = "0.7.0"
 description = "MCP server that inspects rendered web page layouts via headless browser, returning spatial/geometric data for AI agents to reason about positioning, overlaps, and responsive issues."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,6 +27,7 @@ Issues = "https://github.com/Rixmerz/layout-inspector/issues"
 
 [project.scripts]
 layout-inspector-mcp = "layout_inspector.server:main"
+layout-inspector = "layout_inspector.cli:main"
 
 [dependency-groups]
 dev = [

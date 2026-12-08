@@ -63,6 +63,42 @@ Every tool takes a `url` — an `http(s)://` address or a `file://` path.
 
 Shared arguments: `viewport_width`, `viewport_height`, `root_selector` (scope to a subtree — errors if it matches nothing), `wait_for` (block on a selector for late content), `wait_until` (`networkidle`, `load`, `domcontentloaded`, `commit`), `timeout_ms`, `full_page` (scroll once to trigger lazy loading), `scroll_y` (measure at an offset, for sticky behaviour), and `mobile` (full phone emulation, opt-in).
 
+### Interaction steps
+
+Every measuring tool (`detect_issues`, `inspect_layout`, `element_context`, `compare_viewports`, `accessibility_spatial`, `check_design_system`) takes an optional `steps` list, run after the page loads and before it is measured. It reaches states a plain URL never shows: an open modal, a validation error, a filled form.
+
+```json
+"steps": [
+  {"click": "#open-modal"},
+  {"wait_for": "#modal.open"},
+  {"fill": "#email", "value": "not-an-email"},
+  {"press": "Enter"},
+  {"hover": ".has-menu"},
+  {"wait_ms": 300}
+]
+```
+
+Each step is an object with exactly one action: `click`, `hover` and `wait_for` take a selector; `fill` takes a selector plus `value` (a string, `""` clears the field); `press` takes a key name (`Enter`, `Escape`, `Control+A`) and acts on the focused element; `wait_ms` takes 1 to 10000. Selectors are Playwright selectors (CSS, `text=...`). There is no way to run JavaScript, and at most 50 steps are accepted.
+
+Steps are validated before the browser starts. A malformed step, or one that fails or times out (5s each), aborts the call with an error naming it, e.g. ``steps[1] (click '#does-not-exist') failed: timed out after 5000ms``. Steps run in a single page, so a state reached by one step is the state the next one sees; `compare_viewports` replays them at every viewport.
+
+### Render conditions
+
+The same tools take three optional conditions, so a page is checked in more than its default rendering. All default to off, which leaves measurements unchanged.
+
+- `color_scheme` (`"light"` or `"dark"`): emulates `prefers-color-scheme`, to catch a layout that only breaks in dark mode.
+- `zoom` (a factor from 0.25 to 5, e.g. `2.0`): simulates browser zoom. It is emulated the way Chromium does it: the window stays `viewport_width` x `viewport_height`, the CSS viewport shrinks to that divided by the factor and `devicePixelRatio` grows by it. So at `zoom: 2.0` a 1280x720 window is measured as a 640x360 CSS px viewport, and media queries, `vw`/`vh` and `innerWidth` all see 640. CSS `zoom` or a page scale factor would leave media queries untouched, which is not what browser zoom does; the reported `viewport` and a `page.notes` entry state the effective size. This is the WCAG 1.4.4 / 1.4.10 case (200% zoom, 320px reflow).
+- `long_text` (with `long_text_factor`, 2 to 10, default 3): repeats every visible text node and every input placeholder that many times, separated by spaces, after any `steps` have run. Text the CSS lets wrap just wraps; a box with `nowrap`, `text-overflow` or a fixed size shows the truncation or overflow a real long translation or username would cause. Capped at 4000 characters per node.
+
+### Source hints
+
+`element_context` answers "which source produces this?" in a `source_hints` object. It is best-effort, and a field the page does not expose is left out rather than guessed.
+
+- `css_rules`: the author CSS declarations that set the element's layout properties (`width`, `margin`, `overflow`, `position`, `z-index`, flex/grid, ...), read from Chromium's own matched rules (CDP `CSS.getMatchedStylesForNode`). Per property, a list in cascade order, the last normally winning: `value`, `selector` (the one that matched, or `style attribute`), stylesheet `url` and 1-based `line` (for an inline `<style>`, the page URL and the line in the document), `media` when the rule sits in an `@media`, and `important` for `!important`. Source maps are not resolved; when a stylesheet declares one, its URL is given as `source_map`. User-agent rules are excluded.
+- `framework_source`: `component` and `source` (`file`, `line`, `column`) with `via` naming where each came from. Read from React dev-build fibers (`_debugSource` on the element's fiber, nearest component name; production builds are skipped because their names are minified), Vue 2/3 (`__file`, component name), Svelte dev (`__svelte_meta`), Angular dev (`ng.getOwningComponent`), and the `data-*` attributes of common dev plugins (`data-v-inspector`, `data-insp-path`, `data-inspector-*`, `data-sentry-component`/`data-sentry-source-file`). React 19 no longer records `_debugSource`, so there only the component name appears.
+
+`detect_issues` attaches `framework_source`'s `component`/`source`/`via` to an issue as `source` when the element exposes them (first 25 issues). CSS rules are not looked up per issue; call `element_context` on the reported selector for those.
+
 ### Example
 
 `detect_issues` at `375x667` against a page with a 1500px box and a fixed header:
@@ -92,6 +128,45 @@ Shared arguments: `viewport_width`, `viewport_height`, `root_selector` (scope to
 ```
 
 Both elements stick past the right edge. Only one of them causes the scrollbar, and the report says which.
+
+## Command line
+
+The package also installs `layout-inspector`, for hooks and CI that need a command with an exit code (`layout-inspector-mcp`, the server, is unchanged). It runs the same detection as `detect_issues`:
+
+```bash
+layout-inspector check URL [--viewport WxH ...] [--steps FILE_OR_JSON]
+                           [--color-scheme light|dark] [--zoom FACTOR]
+                           [--long-text [--long-text-factor N]]
+                           [--min-severity info|warning|error] [--json]
+                           [--save-baseline FILE] [--baseline FILE]
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | No issue at or above `--min-severity`. With `--baseline`: none that is new compared to the baseline. |
+| `1` | Issues found at or above `--min-severity` (default `warning`). |
+| `2` | The check could not run: bad arguments, an invalid steps or baseline file, a step that failed, Chromium unavailable, the page did not load or answered an HTTP error. Nothing was measured. |
+
+`--viewport` repeats (or takes a comma list) and defaults to `1280x720`; `--steps` takes a JSON file or inline JSON in the format described under [Interaction steps](#interaction-steps); `--color-scheme`, `--zoom` and `--long-text` are the [render conditions](#render-conditions).
+
+`--min-severity` (`info`, `warning` or `error`, default `warning`) is the lowest severity that is listed and counts toward the exit code. `info` findings, such as overlaps the detector labels "likely intentional", no longer fail a hook by default; pass `--min-severity info` to see them. When issues were hidden, the last line of the text output says so, also on a clean result: `3 info issues not shown (--min-severity info)`. With `--baseline` the threshold decides which new issues count.
+
+The default output is meant to be relayed by a hook: one line when clean, otherwise a header with the counts, one line per issue worst-first (capped at 10, then `... and N more`), and the component or source file when the page exposes one.
+
+```
+layout-inspector: 3 layout issues (1 error, 1 warning, 1 info) at 1280x720
+[error] 1280x720 horizontal_scroll #wide: The page scrolls horizontally: content is 220px wider than the 1280px viewport. Widest culprit: #wide.
+[warning] 1280x720 clipped_right #wide: Element extends 220px past the right edge and widens the document, causing horizontal scroll.
+[info] 1280x720 text_truncated div.extra:nth-of-type(2): Text is cut off: content is 191px wider than the box (ellipsis or nowrap overflow).
+```
+
+`--json` prints the whole result instead (`status`, `exit_code`, `min_severity`, `viewports`, every issue with its `viewport`). It keeps issues below the threshold in `issues`, while `status`, `exit_code`, `issues_count` and the per-viewport summaries count only issues at or above it; errors are printed as JSON on stdout in that mode, as plain text on stderr otherwise.
+
+### Baselines
+
+`--save-baseline FILE` writes the issues found; a later run with `--baseline FILE` reports only the ones that are not in it, so a hook can gate on what a change introduced without first fixing the whole page. Saving does not change the exit code, and it always saves every issue whatever `--min-severity` is, so lowering the threshold later does not make known issues look new.
+
+An issue is identified by its viewport, type and the selectors involved, never by its size: `clipped_right` on `div.card` stays the same issue when it overflows by 43px instead of 40px. Overlaps are the same issue whichever element is named first, and `horizontal_scroll` is identified by the page, since its widest culprit can change while the problem stays. If the baseline knew one occurrence and the page now has two, the second is new. Selectors are built from ids, classes and `:nth-of-type()`, so renaming a class or reordering siblings makes its issues look new. A baseline saved under other viewports, steps or conditions is noted in the output, since differences may come from that.
 
 ## What it detects
 
