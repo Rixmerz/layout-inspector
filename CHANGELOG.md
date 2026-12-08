@@ -5,6 +5,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0]
+
 ### Added — command line with exit codes
 
 - `layout-inspector check URL`, a second console script next to
