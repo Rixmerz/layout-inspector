@@ -245,3 +245,91 @@ async def test_overlay_values_join_the_system(browser_pool, design_page):
 async def test_a_page_without_tokens_says_so(browser_pool, test_page):
     payload = await design_for(test_page, token_prefixes=["--nothing-"])
     assert any("No design tokens" in n for n in payload["notes"])
+
+
+# ── Correct layouts that used to be reported ─────────────────────
+
+
+async def test_the_body_of_a_closed_details_is_not_measured(browser_pool, fp_page):
+    payload = await issues_for(fp_page)
+    assert not [i for i in payload["issues"] if "menu-" in json.dumps(i)]
+
+
+async def test_children_of_a_screen_reader_only_box_are_not_reported(browser_pool, fp_page):
+    payload = await issues_for(fp_page)
+    assert not [i for i in payload["issues"] if "sr-" in json.dumps(i)]
+
+
+async def test_shapes_inside_one_svg_do_not_overlap_each_other(browser_pool, fp_page):
+    payload = await issues_for(fp_page)
+    assert not [
+        i for i in find(payload, "overlap", "") if "#logo" in i["element"] + i["details"]["other"]
+    ]
+
+
+async def test_a_click_through_badge_is_not_occluded(browser_pool, fp_page):
+    payload = await issues_for(fp_page)
+    assert not find(payload, "occluded_content", "video-badge")
+
+
+async def test_content_of_a_scroll_container_is_not_clipped(browser_pool, fp_page):
+    payload = await issues_for(fp_page)
+    assert not find(payload, "clipped_by_ancestor", "nav-item")
+    assert not find(payload, "clipped_by_ancestor", "cell")
+
+
+async def test_a_closed_drawer_and_a_skip_link_are_reported_once_as_parked(browser_pool, fp_page):
+    payload = await issues_for(fp_page)
+    offscreen = [
+        i for i in payload["issues"] if i["type"] in ("offscreen_horizontal", "clipped_left")
+    ]
+    assert len(offscreen) == 2
+    assert offscreen[0]["element"] == "#drawer" or offscreen[1]["element"] == "#drawer"
+    assert any(i["element"].startswith("a.skip") for i in offscreen)
+    assert all(i["type"] == "offscreen_horizontal" and i["severity"] == "info" for i in offscreen)
+
+
+async def test_the_icon_of_a_fixed_button_is_stacked_like_the_button(browser_pool, fp_page):
+    payload = await issues_for(fp_page, viewport_width=375, viewport_height=667)
+    icon = [i for i in find(payload, "overlap", "") if "chat-icon" in json.dumps(i)]
+    assert icon and all(i["severity"] == "info" for i in icon)
+
+
+async def test_a_root_selector_list_scans_every_match(browser_pool, fp_page):
+    payload = json.loads(await server.inspect_layout(fp_page, root_selector="#content, #scrollers"))
+    selectors = " ".join(e["selector"] for e in payload["elements"])
+    assert "#content" in selectors and "#scrollers" in selectors
+
+
+async def test_min_severity_drops_the_less_severe_issues(browser_pool, test_page):
+    everything = await issues_for(test_page)
+    errors = await issues_for(test_page, min_severity="error")
+    assert errors["issues"] and {i["severity"] for i in errors["issues"]} == {"error"}
+    assert len(errors["issues"]) == everything["by_severity"]["error"]
+
+
+async def test_a_dead_playwright_driver_is_relaunched_on_the_next_call(browser_pool, test_page):
+    import os
+    import signal
+    import subprocess
+
+    def descendants(pid: int) -> list[int]:
+        out = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout
+        kids = [int(p) for p in out.split()]
+        return kids + [d for k in kids for d in descendants(k)]
+
+    if not os.path.isdir("/proc"):
+        pytest.skip("needs /proc to find the driver process")
+    await issues_for(test_page)
+
+    def is_node(pid: int) -> bool:
+        with open(f"/proc/{pid}/cmdline") as f:
+            return "node" in f.read().split("\0")[0]
+
+    drivers = [p for p in descendants(os.getpid()) if is_node(p)]
+    if not drivers:
+        pytest.skip("no Playwright driver process found to kill")
+    for pid in drivers:
+        os.kill(pid, signal.SIGKILL)
+    payload = await issues_for(test_page)
+    assert payload["issues"]

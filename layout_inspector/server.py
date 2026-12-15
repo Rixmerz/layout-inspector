@@ -29,11 +29,12 @@ from .browser import (
     MAX_ZOOM,
     MIN_ZOOM,
     BrowserUnavailable,
+    _is_dead_driver,
     chromium_executable,
     effective_viewport,
     pool,
 )
-from .issues import detect_layout_issues, diff_viewport_issues
+from .issues import SEVERITIES, detect_layout_issues, diff_viewport_issues
 from .source_hints import css_rule_hints
 from .steps import StepError, parse_steps
 
@@ -190,6 +191,12 @@ def _render_options(
     }
 
 
+def _validate_min_severity(value: str) -> str:
+    if value not in SEVERITIES:
+        raise _fail(f"min_severity must be one of {', '.join(SEVERITIES)}; got {value!r}.")
+    return value
+
+
 def _validate_url(url: str) -> str:
     url = (url or "").strip()
     if not url:
@@ -230,6 +237,15 @@ async def _measure(url: str, **kwargs):
                 "goes network-idle."
             ) from exc
         raise _fail(f"Could not load {url}: {message}") from exc
+    except Exception as exc:
+        # The driver dying mid-measure raises a bare Exception, not a
+        # PlaywrightError. The pool relaunches on the next call.
+        if not _is_dead_driver(exc):
+            raise
+        raise _fail(
+            f"The browser closed while measuring {url} ({exc}). It is relaunched "
+            "on the next call; retry, with fewer parallel calls if this repeats."
+        ) from exc
 
 
 async def _attach_source_hints(page, issues: list[dict]) -> None:
@@ -337,7 +353,7 @@ async def inspect_layout(
         url: Page URL or file:// path to inspect.
         viewport_width: Viewport width in CSS px.
         viewport_height: Viewport height in CSS px.
-        root_selector: CSS selector to scope the scan to a subtree. Errors if it matches nothing.
+        root_selector: CSS selector to scope the scan to a subtree; a selector list scans every match. Errors if it matches nothing.
         wait_for: CSS selector to wait for before measuring.
         max_elements: Cap on returned elements, depth-first (default 500).
         verbose: Include depth, classes, id, overflow and child counts per element.
@@ -403,6 +419,7 @@ async def detect_issues(
     wait_for: str | None = None,
     max_elements: int = 500,
     max_issues: int = 250,
+    min_severity: str = "info",
     wait_until: str = "networkidle",
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     mobile: bool | None = None,
@@ -429,10 +446,11 @@ async def detect_issues(
         url: Page URL or file:// path to inspect.
         viewport_width: Viewport width in CSS px.
         viewport_height: Viewport height in CSS px.
-        root_selector: CSS selector to scope the scan to a subtree.
+        root_selector: CSS selector to scope the scan to a subtree; a selector list scans every match.
         wait_for: CSS selector to wait for before measuring.
         max_elements: Cap on scanned elements, depth-first (default 500).
         max_issues: Cap on returned issues (default 250).
+        min_severity: Lowest severity returned: 'error', 'warning' or 'info' (default 'info', every issue).
         wait_until: Navigation wait: 'networkidle', 'load' or 'domcontentloaded'.
         timeout_ms: Navigation timeout in milliseconds.
         mobile: Full phone emulation (device pixel ratio, mobile UA, and the phone layout viewport). Off by default; widths <= 480 already get touch input semantics.
@@ -444,6 +462,7 @@ async def detect_issues(
         long_text: Stress test: repeat visible text and input placeholders long_text_factor times, so overflow and truncation show up.
         long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
+    _validate_min_severity(min_severity)
     async with _measure(
         url,
         **_render_options(steps, color_scheme, zoom, long_text, long_text_factor),
@@ -472,6 +491,7 @@ async def detect_issues(
             overflow_culprits=data.get("overflow_culprits"),
             has_viewport_meta=data.get("has_viewport_meta"),
             max_issues=max_issues,
+            min_severity=min_severity,
         )
         await _attach_source_hints(page, issues)
     counts = {"error": 0, "warning": 0, "info": 0}
@@ -583,6 +603,7 @@ async def compare_viewports(
     wait_until: str = "networkidle",
     timeout_ms: int = DEFAULT_NAV_TIMEOUT_MS,
     include_details: bool = False,
+    min_severity: str = "info",
     steps: list[dict[str, Any]] | str | None = None,
     color_scheme: str | None = None,
     zoom: float = 1.0,
@@ -599,12 +620,13 @@ async def compare_viewports(
     Args:
         url: Page URL or file:// path.
         viewports: WxH sizes, comma-separated or as a list (default: 375x667, 768x1024, 1280x720, 1920x1080).
-        root_selector: CSS selector to scope the scan to a subtree.
+        root_selector: CSS selector to scope the scan to a subtree; a selector list scans every match.
         wait_for: CSS selector to wait for before measuring.
         max_elements: Cap on scanned elements per viewport.
         wait_until: Navigation wait: 'networkidle', 'load' or 'domcontentloaded'.
         timeout_ms: Navigation timeout in milliseconds.
         include_details: Include the full per-viewport issue lists, not just the diff.
+        min_severity: Lowest severity counted and diffed: 'error', 'warning' or 'info' (default 'info', every issue).
         steps: Interaction steps run after load and before measuring, to reach a state behind an interaction (open modal, validation error). Ordered single-action objects: {"click": sel}, {"hover": sel}, {"fill": sel, "value": text}, {"press": "Enter"}, {"wait_for": sel}, {"wait_ms": 300}. A failing step errors with its index and action.
         color_scheme: Emulate prefers-color-scheme: 'light' or 'dark'. Unset keeps the browser default.
         zoom: Browser zoom factor, e.g. 2.0 for 200%. The window stays viewport_width x viewport_height, so the CSS viewport shrinks by the factor and media queries see it.
@@ -612,6 +634,7 @@ async def compare_viewports(
         long_text_factor: How many times long_text repeats each text (2-10, default 3).
     """
     pairs = _parse_viewports(viewports)
+    _validate_min_severity(min_severity)
     script = scripts.load(scripts.EXTRACT_LAYOUT)
 
     async def measure(width: int, height: int) -> dict:
@@ -639,6 +662,7 @@ async def compare_viewports(
             page_scrolls_horizontally=data.get("page_scrolls_horizontally"),
             overflow_culprits=data.get("overflow_culprits"),
             has_viewport_meta=data.get("has_viewport_meta"),
+            min_severity=min_severity,
         )
         counts = {"error": 0, "warning": 0, "info": 0}
         for issue in issues:

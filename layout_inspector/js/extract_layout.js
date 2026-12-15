@@ -8,10 +8,15 @@ const WANT_OCCLUSION = opts.occlusion !== false;
 const MAX_OCCLUSION_PROBES = 400;
 const MAX_CULPRITS = 25;
 
-let root;
+// A selector list ("header, footer") scans every match, in document order.
+// A match inside an earlier match is already covered by that walk.
+let roots = [];
 if (rootSelector) {
     try {
-        root = document.querySelector(rootSelector);
+        const matches = Array.prototype.slice.call(document.querySelectorAll(rootSelector));
+        roots = matches.filter(function (m) {
+            return !matches.some(function (o) { return o !== m && o.contains(m); });
+        });
     } catch (e) {
         return {
             error: 'invalid_selector',
@@ -19,12 +24,12 @@ if (rootSelector) {
             message: String((e && e.message) || e)
         };
     }
-    if (!root) {
+    if (!roots.length) {
         return { error: 'root_not_found', selector: rootSelector };
     }
 } else {
-    root = document.body;
-    if (!root) return { error: 'no_body' };
+    if (!document.body) return { error: 'no_body' };
+    roots = [document.body];
 }
 
 const de = document.documentElement;
@@ -50,7 +55,7 @@ let truncated = false;
 // Three clip chains, because different position schemes escape different
 // ancestors: normal flow is clipped by every clipping ancestor, absolute only
 // by clipping ancestors that are themselves positioned, fixed by none.
-function walk(el, depth, parentIdx, clips, inheritedZ, opacityHidden, visHidden, clipperIdx) {
+function walk(el, depth, parentIdx, clips, inheritedZ, opacityHidden, visHidden, clipperIdx, srHidden, inSvg) {
     if (elements.length >= MAX_ELEMENTS) {
         truncated = true;
         return;
@@ -62,6 +67,9 @@ function walk(el, depth, parentIdx, clips, inheritedZ, opacityHidden, visHidden,
     const style = window.getComputedStyle(el);
     // display:none renders nothing at all — the whole subtree is absent.
     if (style.display === 'none') return;
+    // Content Chromium does not render: the body of a closed <details>, or a
+    // subtree under content-visibility:hidden. It has boxes but paints nothing.
+    if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return;
 
     const rect = liRect(el.getBoundingClientRect());
 
@@ -140,8 +148,17 @@ function walk(el, depth, parentIdx, clips, inheritedZ, opacityHidden, visHidden,
             entry.truncatedPx = truncatedPx;
         }
         if (stacking) entry.stackingContext = stacking;
-        if (liIsVisuallyHidden(el, rect, style)) entry.visuallyHidden = true;
+        if (srHidden || liIsVisuallyHidden(el, rect, style)) entry.visuallyHidden = true;
         if (liIsInteractive(el)) entry.interactive = true;
+        // Shapes inside one <svg> are one graphic: they overlap by design.
+        if (inSvg) entry.svgPart = true;
+        // elementFromPoint looks through such an element, so probing it would
+        // name whatever is underneath as the element painting over it.
+        if (style.pointerEvents === 'none') entry.pointerEventsNone = true;
+        if (el.closest('[inert], [aria-hidden="true"]')) entry.ariaHidden = true;
+        if (tag === 'a' && (el.getAttribute('href') || '').charAt(0) === '#') entry.skipLink = true;
+        if (style.transform && style.transform !== 'none') entry.transformed = true;
+        if (liScrolls(style)) entry.scrolls = true;
 
         elements.push(entry);
         nodeIndex.set(el, myIdx);
@@ -167,6 +184,9 @@ function walk(el, depth, parentIdx, clips, inheritedZ, opacityHidden, visHidden,
     const childAbs = positioned ? childStatic : clips.abs;
     const childAbsBy = positioned ? childStaticBy : clips.absBy;
 
+    // An sr-only box hides its whole subtree, however wide the children are.
+    const childSrHidden = srHidden || liHidesSubtree(el, rect, style);
+
     const childClips = {
         static: childStatic,
         staticBy: childStaticBy,
@@ -178,7 +198,8 @@ function walk(el, depth, parentIdx, clips, inheritedZ, opacityHidden, visHidden,
 
     for (let i = 0; i < el.children.length; i++) {
         walk(el.children[i], depth + 1, record ? myIdx : parentIdx, childClips,
-             effectiveZ, nowOpacityHidden, nowVisHidden, myClipper);
+             effectiveZ, nowOpacityHidden, nowVisHidden, myClipper,
+             childSrHidden, inSvg || tag === 'svg');
     }
 }
 
@@ -187,7 +208,9 @@ const initialClips = {
     abs: LI_HUGE, absBy: -1,
     fixed: LI_HUGE, fixedBy: -1
 };
-walk(root, 0, -1, initialClips, 'auto', false, false, -1);
+for (let r = 0; r < roots.length; r++) {
+    walk(roots[r], 0, -1, initialClips, 'auto', false, false, -1, false, false);
+}
 
 // ── Occlusion pass ────────────────────────────────────────────
 // elementFromPoint is the only reliable answer to "what actually paints on
@@ -197,7 +220,7 @@ if (WANT_OCCLUSION) {
     let probed = 0;
     for (let i = 0; i < elements.length && probed < MAX_OCCLUSION_PROBES; i++) {
         const entry = elements[i];
-        if (entry.visible === false || entry.visuallyHidden) continue;
+        if (entry.visible === false || entry.visuallyHidden || entry.pointerEventsNone) continue;
         if (!entry.hasText && !entry.interactive) continue;
         const vr = entry.visibleRect || entry.rect;
         if (vr.w < 6 || vr.h < 6) continue;

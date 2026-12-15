@@ -61,7 +61,7 @@ Every tool takes a `url` — an `http(s)://` address or a `file://` path.
 | `check_design_system` | The rendered page against its design system: colors, font sizes, radii and spacing that no token (read from the page's CSS custom properties, optionally by prefix) or brand-overlay value defines, and text contrast measured on the real render. |
 | `check_environment` | Whether the browser this server needs is installed, and how to install it. |
 
-Shared arguments: `viewport_width`, `viewport_height`, `root_selector` (scope to a subtree — errors if it matches nothing), `wait_for` (block on a selector for late content), `wait_until` (`networkidle`, `load`, `domcontentloaded`, `commit`), `timeout_ms`, `full_page` (scroll once to trigger lazy loading), `scroll_y` (measure at an offset, for sticky behaviour), and `mobile` (full phone emulation, opt-in).
+Shared arguments: `viewport_width`, `viewport_height`, `root_selector` (scope to a subtree; a selector list scans every match — errors if nothing matches), `wait_for` (block on a selector for late content), `wait_until` (`networkidle`, `load`, `domcontentloaded`, `commit`), `timeout_ms`, `full_page` (scroll once to trigger lazy loading), `scroll_y` (measure at an offset, for sticky behaviour), and `mobile` (full phone emulation, opt-in). `detect_issues` and `compare_viewports` also take `min_severity` (`error`, `warning` or `info`; default `info`, every issue).
 
 ### Interaction steps
 

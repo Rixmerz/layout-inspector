@@ -5,6 +5,42 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0]
+
+### Fixed — correct layouts no longer reported
+
+- The body of a closed `<details>` (an FAQ answer, a collapsed mobile menu)
+  is no longer measured as if it rendered.
+- Descendants of a screen-reader-only box are hidden with it, so its
+  children no longer come back as `clipped_by_ancestor`.
+- An element inside a fixed or sticky element (the icon of a floating chat
+  button) is treated as deliberately stacked, like the element itself:
+  its overlaps are `info`, not `warning`.
+- Shapes inside one `<svg>` are not reported as overlapping each other.
+- Only the topmost element that is completely off-screen is reported, not
+  every descendant. An off-screen element that is fixed, absolute,
+  transformed, inert, `aria-hidden` or an in-page skip link is `info`
+  (`parked: true`) rather than `error`. An element whose right edge is
+  exactly at 0 now counts as off-screen instead of clipped on the left.
+- An element with `pointer-events: none` (a badge over a video poster) is no
+  longer reported as painted over by what lies beneath it.
+- Content below the fold of a scroll container (`overflow: auto` or
+  `scroll`) is no longer reported as clipped: it is reachable by scrolling.
+
+### Fixed — robustness
+
+- `root_selector` with a selector list (`"header, footer"`) scans every
+  match instead of only the first.
+- When the Playwright driver dies, the next call relaunches it instead of
+  every call failing with "Connection closed while reading from the driver"
+  until the server restarts. A call that loses the browser mid-measure says
+  so and that a retry will relaunch it.
+
+### Added
+
+- `min_severity` (`error`, `warning` or `info`) on `detect_issues` and
+  `compare_viewports`. The default, `info`, returns every issue as before.
+
 ## [0.7.0]
 
 ### Added — command line with exit codes
