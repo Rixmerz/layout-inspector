@@ -329,3 +329,45 @@ def test_diff_keeps_the_worst_severity_seen(severity):
     ]
     diff = diff_viewport_issues(results)
     assert diff["at_every_viewport"][0]["severity"] == severity
+
+
+def test_an_element_whose_right_edge_is_exactly_zero_is_offscreen():
+    issues = detect_layout_issues([el(0, -1, "aside", -260, 0, 260, 400, has_text=True)], VIEWPORT)
+    assert by_type(issues, "offscreen_horizontal")
+    assert not by_type(issues, "clipped_left")
+
+
+def test_an_unpositioned_offscreen_element_is_still_an_error_and_its_children_are_not_repeated():
+    issues = detect_layout_issues(
+        [
+            el(0, -1, "div.lost", 1400, 0, 200, 100, has_text=True),
+            el(1, 0, "div.lost > span", 1410, 10, 100, 20, has_text=True),
+        ],
+        VIEWPORT,
+    )
+    offscreen = by_type(issues, "offscreen_horizontal")
+    assert [(i["element"], i["severity"]) for i in offscreen] == [("div.lost", "error")]
+
+
+def test_a_child_of_a_fixed_element_overlaps_deliberately():
+    issues = detect_layout_issues(
+        [
+            el(0, -1, "a.fab", 0, 0, 120, 120, position="fixed"),
+            el(1, 0, "a.fab > svg", 40, 40, 40, 40),
+            el(2, -1, "p", 30, 30, 200, 60, has_text=True),
+        ],
+        VIEWPORT,
+    )
+    assert {i["severity"] for i in by_type(issues, "overlap")} == {"info"}
+
+
+def test_min_severity_filters_before_the_cap_and_rejects_unknown_values():
+    elements = [
+        el(0, -1, "div.a", 0, 0, 100, 100),
+        el(1, -1, "div.b", 50, 50, 100, 100),
+        el(2, -1, "div.lost", 1400, 0, 200, 100, has_text=True),
+    ]
+    issues = detect_layout_issues(elements, VIEWPORT, min_severity="error", max_issues=1)
+    assert [i["type"] for i in issues] == ["offscreen_horizontal"]
+    with pytest.raises(ValueError):
+        detect_layout_issues(elements, VIEWPORT, min_severity="critical")

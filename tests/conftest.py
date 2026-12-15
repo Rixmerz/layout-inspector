@@ -46,6 +46,11 @@ def hints_page() -> str:
     return page_url("hints.html")
 
 
+@pytest.fixture(scope="session")
+def fp_page() -> str:
+    return page_url("false_positives.html")
+
+
 @pytest.fixture
 async def browser_pool():
     """A launched pool, or a skip when no usable Chromium is installed."""

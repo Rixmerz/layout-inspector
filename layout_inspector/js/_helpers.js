@@ -133,6 +133,23 @@ function liIsVisuallyHidden(el, rect, style) {
     return false;
 }
 
+// Whether this element hides its descendants the sr-only way: clipped to
+// nothing, parked far off-screen, or a 1px box that clips its overflow.
+// A bare zero-size wrapper is not one: its positioned children still paint.
+function liHidesSubtree(el, rect, style) {
+    var clip = (style.clip || '').replace(/\s/g, '');
+    if (clip === 'rect(0px,0px,0px,0px)') return true;
+    var cp = style.clipPath || '';
+    if (cp === 'inset(50%)' || cp === 'inset(100%)') return true;
+    if (rect.w > 0 && rect.h > 0 && (rect.x + rect.w) < -9000) return true;
+    return rect.w <= 1 && rect.h <= 1 && (liClipsX(style) || liClipsY(style));
+}
+
+// A scroll container: what overflows it is reachable by scrolling.
+function liScrolls(style) {
+    return /auto|scroll/.test(style.overflowX) || /auto|scroll/.test(style.overflowY);
+}
+
 // Which CSS property, if any, makes this element a stacking context.
 // Named rather than boolean: the name is the diagnosis for a trapped z-index.
 function liStackingReason(el, style) {

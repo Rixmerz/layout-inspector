@@ -42,6 +42,22 @@ DEFAULT_LONG_TEXT_FACTOR = 3
 MAX_LONG_TEXT_FACTOR = 10
 
 
+# Messages Playwright raises once its Node driver or the browser behind it is
+# gone. The Browser object can still report itself connected after the driver
+# dies, so every later call fails the same way until the pool starts over.
+_DEAD_DRIVER_MARKERS = (
+    "Connection closed",
+    "Target page, context or browser has been closed",
+    "Browser has been closed",
+    "browser has disconnected",
+)
+
+
+def _is_dead_driver(exc: BaseException) -> bool:
+    message = str(exc)
+    return any(marker in message for marker in _DEAD_DRIVER_MARKERS)
+
+
 class BrowserUnavailable(RuntimeError):
     """Chromium could not be launched. Carries the operator's next step."""
 
@@ -166,6 +182,38 @@ class BrowserPool:
             self._browser = None
             self._pw = None
 
+    async def _discard(self) -> None:
+        """Forget a dead driver and browser so the next call launches fresh ones."""
+        async with self._lock:
+            browser, pw = self._browser, self._pw
+            self._browser = None
+            self._pw = None
+        for closer in (browser.close if browser else None, pw.stop if pw else None):
+            if closer is None:
+                continue
+            try:
+                await asyncio.wait_for(closer(), timeout=5)
+            except Exception:
+                log.debug("closing a dead browser failed", exc_info=True)
+
+    async def _open_page(
+        self, width: int, height: int, touch: bool, mobile: bool, color_scheme, zoom: float
+    ) -> tuple[BrowserContext, Page]:
+        """A fresh context and page, relaunching once if the driver has died."""
+
+        async def attempt() -> tuple[BrowserContext, Page]:
+            context = await self._new_context(width, height, touch, mobile, color_scheme, zoom)
+            return context, await context.new_page()
+
+        try:
+            return await attempt()
+        except Exception as exc:
+            if not _is_dead_driver(exc):
+                raise
+            log.warning("playwright driver or browser died (%s); relaunching", exc)
+            await self._discard()
+        return await attempt()
+
     def _schedule_idle_shutdown(self) -> None:
         if self._idle_after <= 0:
             return
@@ -269,10 +317,14 @@ class BrowserPool:
             self._in_flight += 1
             if self._idle_task and not self._idle_task.done():
                 self._idle_task.cancel()
-            context = await self._new_context(
-                viewport_width, viewport_height, touch, mobile, color_scheme, zoom
-            )
-            page = await context.new_page()
+            try:
+                context, page = await self._open_page(
+                    viewport_width, viewport_height, touch, mobile, color_scheme, zoom
+                )
+            except BaseException:
+                self._in_flight -= 1
+                self._schedule_idle_shutdown()
+                raise
             page.on(
                 "console",
                 lambda msg: (

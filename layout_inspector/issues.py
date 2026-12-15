@@ -17,6 +17,7 @@ MIN_OVERLAP_AREA = 100.0
 MIN_SIDE = 5.0
 
 SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
+SEVERITIES = tuple(SEVERITY_ORDER)
 
 
 @dataclass
@@ -50,10 +51,36 @@ def _effective_z(el: dict):
     return z
 
 
-def _is_deliberately_stacked(el: dict) -> bool:
+def _is_deliberately_stacked(el: dict, by_index: dict) -> bool:
+    """Explicit z-index, or fixed/sticky positioning of the element or an ancestor.
+
+    The icon inside a fixed chat button floats over the page exactly as the
+    button does; judging it by its own static position calls that an accident.
+    """
     if _effective_z(el) != "auto":
         return True
-    return el.get("computedPosition") in ("fixed", "sticky")
+    seen: set = set()
+    cur: dict | None = el
+    while cur is not None and cur.get("index") not in seen:
+        if cur.get("computedPosition") in ("fixed", "sticky"):
+            return True
+        seen.add(cur.get("index"))
+        cur = by_index.get(cur.get("parent", -1))
+    return False
+
+
+def _is_parked(el: dict) -> bool:
+    """Off-screen on purpose: an off-canvas drawer, a skip link, hidden content.
+
+    A closed drawer is moved out with a transform or a negative offset, and a
+    skip link waits off-screen until it receives focus.
+    """
+    return bool(
+        el.get("computedPosition") in ("fixed", "absolute")
+        or el.get("transformed")
+        or el.get("skipLink")
+        or el.get("ariaHidden")
+    )
 
 
 def _magnitude(issue: LayoutIssue) -> float:
@@ -105,8 +132,15 @@ def detect_layout_issues(
     overflow_culprits: list[dict] | None = None,
     has_viewport_meta: bool | None = None,
     max_issues: int = 250,
+    min_severity: str = "info",
 ) -> list[dict]:
-    """Analyse extracted elements and return findings, worst first."""
+    """Analyse extracted elements and return findings, worst first.
+
+    Issues less severe than `min_severity` are dropped before `max_issues` caps
+    the list.
+    """
+    if min_severity not in SEVERITY_ORDER:
+        raise ValueError(f"min_severity must be one of {', '.join(SEVERITIES)}")
     issues: list[LayoutIssue] = []
     vp_w = float(viewport.get("w", 1280) or 1280)
     scroll_w = float(viewport.get("scrollW", vp_w) or vp_w)
@@ -163,6 +197,21 @@ def detect_layout_issues(
     visible = [e for e in elements if e.get("visible", True) and not e.get("visuallyHidden")]
     nested, by_index = _build_nesting_test(elements)
 
+    # Elements are in document order, so an ancestor is classified before its
+    # descendants. Only the topmost off-screen element is reported: its
+    # children are off-screen because it is.
+    offscreen: set = set()
+
+    def under_offscreen(el: dict) -> bool:
+        parent = el.get("parent", -1)
+        seen: set = set()
+        while parent is not None and parent >= 0 and parent not in seen:
+            if parent in offscreen:
+                return True
+            seen.add(parent)
+            parent = by_index.get(parent, {}).get("parent", -1)
+        return False
+
     # ── Per-element checks ───────────────────────────────────────
     for el in visible:
         sel = el["selector"]
@@ -172,8 +221,10 @@ def detect_layout_issues(
 
         if vis.is_empty and not raw.is_empty:
             # Entirely inside a clipping ancestor's hidden overflow.
-            if el.get("hasText") or el.get("interactive"):
-                clipper = by_index.get(el.get("clippedBy", -1), {}).get("selector")
+            clipper_el = by_index.get(el.get("clippedBy", -1), {})
+            # Below the fold of a scroll container is reachable by scrolling.
+            if (el.get("hasText") or el.get("interactive")) and not clipper_el.get("scrolls"):
+                clipper = clipper_el.get("selector")
                 issues.append(
                     LayoutIssue(
                         type="clipped_by_ancestor",
@@ -190,14 +241,23 @@ def detect_layout_issues(
             continue
 
         # Horizontal placement, measured on the part that is actually painted.
-        if vis.right < 0 or vis.x > vp_w:
+        if under_offscreen(el):
+            offscreen.add(el.get("index"))
+        elif vis.right <= 0 or vis.x >= vp_w:
+            offscreen.add(el.get("index"))
+            parked = _is_parked(el)
             issues.append(
                 LayoutIssue(
                     type="offscreen_horizontal",
-                    severity="error",
+                    severity="info" if parked else "error",
                     element=sel,
-                    description="Element is completely off-screen horizontally.",
-                    details={"rect": raw.to_dict(), "viewport_w": vp_w},
+                    description="Element is completely off-screen horizontally"
+                    + (
+                        " (positioned, transformed or a skip link: likely parked on purpose)."
+                        if parked
+                        else "."
+                    ),
+                    details={"rect": raw.to_dict(), "viewport_w": vp_w, "parked": parked},
                 )
             )
         elif vis.x < 0:
@@ -309,7 +369,7 @@ def detect_layout_issues(
                     )
                 )
             elif el.get("hasText") or el.get("interactive"):
-                deliberate = bool(other) and _is_deliberately_stacked(other)
+                deliberate = bool(other) and _is_deliberately_stacked(other, by_index)
                 issues.append(
                     LayoutIssue(
                         type="occluded_content",
@@ -337,7 +397,8 @@ def detect_layout_issues(
     candidates = [
         e
         for e in visible
-        if not _visible_rect(e).is_empty
+        if not e.get("svgPart")
+        and not _visible_rect(e).is_empty
         and _visible_rect(e).w >= MIN_SIDE
         and _visible_rect(e).h >= MIN_SIDE
     ]
@@ -358,7 +419,9 @@ def detect_layout_issues(
             # put these on top of each other on purpose. Still reported, since
             # the intent can be wrong, but as info so it does not bury the
             # collisions nobody asked for.
-            deliberate = _is_deliberately_stacked(a) or _is_deliberately_stacked(b)
+            deliberate = _is_deliberately_stacked(a, by_index) or _is_deliberately_stacked(
+                b, by_index
+            )
             issues.append(
                 LayoutIssue(
                     type="overlap",
@@ -378,6 +441,8 @@ def detect_layout_issues(
                 )
             )
 
+    floor = SEVERITY_ORDER[min_severity]
+    issues = [i for i in issues if SEVERITY_ORDER.get(i.severity, 3) <= floor]
     issues.sort(key=lambda i: (SEVERITY_ORDER.get(i.severity, 3), -_magnitude(i)))
     return [asdict(i) for i in issues[:max_issues]]
 
